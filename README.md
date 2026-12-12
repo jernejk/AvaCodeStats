@@ -20,6 +20,8 @@ A Windows tray app that tracks AI coding subscriptions, shows whether you are bu
 
 ## Reading quota risk
 
+Open **Reset tracker** on Limits to see the selected profile’s next confirmed resets in local time, earliest first. Each entry shows the window, countdown and quota remaining. Select a row to open Burn. The tracker covers the full profile even when the cards below are filtered. Unconfirmed readings stay out of the countdown.
+
 **Limits** ranks exhausted quotas and the earliest projected runouts first. **Needs attention** narrows the selected profile to those quotas and data gaps. The next reset uses confirmed readings only. Select **View burn** for the earliest forecast or click a quota to inspect its history.
 
 The forecast continues the average since the start of the window. The budget divides the remaining quota by the time until reset, per hour for windows up to a day and per day otherwise. For percentage quotas, 5%/day means five percentage points of the full quota each day. The reduction compares this budget with the period average. The green budget line on Burn shows how to reach the reset without running out early. A short window can run out even within the normal pace tolerance.

@@ -62,6 +62,9 @@ internal static class Screenshots
                     host.SaveSettings();
                     await RenderAsync(main, Path.Combine(folder, $"limits-{profile}.png"));
                 }
+                limits.ResetTracker.IsExpanded = true;
+                await RenderAsync(main, Path.Combine(folder, "resets.png"));
+                limits.ResetTracker.IsExpanded = false;
                 limits.Attention.IsChecked = true;
                 await RenderAsync(main, Path.Combine(folder, "attention.png"));
                 main.Width = 900;

@@ -30,7 +30,7 @@ public sealed class UsageCollector(UsageStore store, TokenStore tokens)
     /// <summary>Seeds <see cref="Latest"/> from history so the UI has data before the first poll.</summary>
     public void LoadFromHistory()
     {
-        foreach (var s in store.GetLatestPerKey())
+        foreach (var s in store.GetLatestPerKey(DateTimeOffset.UtcNow + UsageSnapshot.PeriodJitter))
             _latest[s.Key] = s;
     }
 
@@ -63,7 +63,9 @@ public sealed class UsageCollector(UsageStore store, TokenStore tokens)
                 foreach (var s in snapshots)
                 {
                     // A fallback cache may be older than the last live reading. Never roll history back.
-                    if (_latest.TryGetValue(s.Key, out var last) && last.TimestampUtc > s.TimestampUtc) continue;
+                    var cutoff = DateTimeOffset.UtcNow + UsageSnapshot.PeriodJitter;
+                    if (s.TimestampUtc > cutoff) continue;
+                    if (_latest.TryGetValue(s.Key, out var last) && last.TimestampUtc <= cutoff && last.TimestampUtc > s.TimestampUtc) continue;
                     store.Add(s);
                     _latest[s.Key] = s;
                 }

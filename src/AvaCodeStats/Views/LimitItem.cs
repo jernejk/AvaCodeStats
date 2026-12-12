@@ -42,8 +42,9 @@ internal sealed class LimitItem(UsageSnapshot snapshot, QuotaInsight insight)
         _ => PaceCalculator.Describe(Pace)
     };
     public string ResetIn => Snapshot.PeriodEndUtc <= Insight.AsOf ? "Passed" : Fmt.Countdown(Snapshot.PeriodEndUtc - Insight.AsOf);
-    public string ResetText => Snapshot.PeriodEndUtc <= Insight.AsOf ? "Reset passed" : $"Resets in {ResetIn}";
-    public string ResetTooltip => $"Reset · {Snapshot.PeriodEndUtc.ToLocalTime():dddd d MMM HH:mm}";
+    public string ResetText => Snapshot.PeriodEndUtc <= Insight.AsOf ? "Reset passed" :
+        Insight.Current ? $"Resets in {ResetIn}" : "Reset unconfirmed";
+    public string ResetTooltip => $"{(Insight.Current ? "Reset" : "Last reported reset")} · {Snapshot.PeriodEndUtc.ToLocalTime():dddd d MMM HH:mm}";
     public string Budget => Insight.Budget is { } b
         ? $"{b:0.##}{(Snapshot.Entitlement == 100 && Snapshot.ProviderId != CopilotQuotaParser.ProviderId ? "%" : "")}/{(Insight.Hourly ? "h" : "day")}"
         : "—";

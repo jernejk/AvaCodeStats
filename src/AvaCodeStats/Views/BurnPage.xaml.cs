@@ -156,10 +156,11 @@ public partial class BurnPage : UserControl, IPage
         var gaps = selected.Count - current.Count;
         if (gaps > 0)
         {
-            Coverage.Text = $"{gaps} unconfirmed {(gaps == 1 ? "quota" : "quotas")} excluded. See Limits for reading times and reset status.";
+            Coverage.Text = $"{gaps} unconfirmed {(gaps == 1 ? "quota" : "quotas")} " +
+                (_pace ? "shown through the last reading only." : "excluded. See Limits for reading times and reset status.");
             Coverage.Visibility = Visibility.Visible;
         }
-        if (current.Count == 0)
+        if (current.Count == 0 && (!_pace || selected.Count == 0))
         {
             _version++;
             Overview.Visibility = Visibility.Collapsed;
@@ -167,7 +168,7 @@ public partial class BurnPage : UserControl, IPage
             Empty.Text = "No current readings. Open a quota in Limits to inspect its history.";
             return;
         }
-        DrawOverview(current, single: scope != AllScope);
+        DrawOverview(_pace ? selected : current, single: scope != AllScope);
     }
 
     private void OnPick(object sender, SelectionChangedEventArgs e)
@@ -259,11 +260,11 @@ public partial class BurnPage : UserControl, IPage
         // Pace: share used minus share of the period gone, now and over the range. A quota whose period ended
         // without a newer reading has reset; where it stands in the new period is unknown until the next reading.
         var nowUtc = DateTimeOffset.UtcNow;
-        bool Ended(int i) => items[i].Snapshot.PeriodEndUtc <= nowUtc;
+        bool Ended(int i) => !items[i].Insight.Current || items[i].Snapshot.PeriodEndUtc <= nowUtc;
         double Ahead(int i) => Ended(i) ? 0 : Math.Clamp(items[i].Snapshot.UsedFraction, 0, 1) - items[i].Pace.ElapsedFraction;
-        string AheadText(int i) => Ended(i) ? "reset" : Fmt.Signed(Ahead(i));
+        string AheadText(int i) => Ended(i) ? "–" : Fmt.Signed(Ahead(i));
         List<IReadOnlyList<(DateTimeOffset At, double Delta)>> paceLines = _pace
-            ? Enumerable.Range(0, items.Count).Select(i => UsageAnalytics.PaceOverTime(samples[i], items[i].Snapshot, nowUtc)).ToList()
+            ? Enumerable.Range(0, items.Count).Select(i => UsageAnalytics.PaceOverTime(samples[i], items[i].Snapshot, Ended(i) ? null : nowUtc)).ToList()
             : [];
         var order = (_pace
             ? Enumerable.Range(0, items.Count).OrderBy(Ended).ThenByDescending(Ahead)
@@ -277,7 +278,7 @@ public partial class BurnPage : UserControl, IPage
         // Hero: how many are over pace.
         var over = items.Count(i => IsOver(i.Status));
         var worst = LimitGroup.Worst(items);
-        OvHero.Text = over == 0 ? "On pace" : $"{over} over pace";
+        OvHero.Text = items.All(i => !i.Insight.Current) ? "History only" : over == 0 ? "On pace" : $"{over} over pace";
         OvHero.Foreground = worst.StatusBrush;
         var groups = LimitGroup.From(order.Select(i => items[i]), s, false, Array.Empty<string>());
         OvSub.Text = $"{items.Count} quota{(items.Count == 1 ? "" : "s")}" + (single ? $" · {groups[0].Meta}".TrimEnd(' ', '·') : $" · {groups.Count} subscriptions");
@@ -347,16 +348,20 @@ public partial class BurnPage : UserControl, IPage
         List<double?> average = _pace ? Enumerable.Range(0, items.Count).Select(i => UsageAnalytics.TimeAverage(paceLines[i], from, to)).ToList() : [];
         if (_pace)
         {
-            var current = order.Where(i => !Ended(i)).DefaultIfEmpty(order[0]).ToList();
-            var ahead = current[0];
-            var behind = current[^1];
+            var current = order.Where(i => !Ended(i)).ToList();
+            Kpi Extreme(string label, bool first)
+            {
+                if (current.Count == 0) return new Kpi(label, "–", "No current readings", text);
+                var index = first ? current[0] : current[^1];
+                return new Kpi(label, AheadText(index), Short(items[index]), items[index].StatusBrush);
+            }
             var known = average.Where(a => a is not null).Select(a => a!.Value).ToList();
             OvKpis.ItemsSource = new[]
             {
-                new Kpi("Over pace", $"{over}", $"of {items.Count} quotas", over > 0 ? worst.StatusBrush : ThemeService.Brush(p.Good)),
-                new Kpi("Furthest over", AheadText(ahead), Short(items[ahead]), items[ahead].StatusBrush),
-                new Kpi("Furthest under", AheadText(behind), Short(items[behind]), items[behind].StatusBrush),
-                new Kpi("Average now", Fmt.Signed(current.Average(Ahead)), "share used minus time gone", text),
+                new Kpi("Over pace", current.Count == 0 ? "–" : $"{over}", $"of {current.Count} current quotas", over > 0 ? worst.StatusBrush : text),
+                Extreme("Furthest over", true),
+                Extreme("Furthest under", false),
+                new Kpi("Average now", current.Count == 0 ? "–" : Fmt.Signed(current.Average(Ahead)), "share used minus time gone", text),
                 new Kpi($"Average, {rangeLabel}", known.Count > 0 ? Fmt.Signed(known.Average()) : "–", "over time, these quotas", text),
             };
         }

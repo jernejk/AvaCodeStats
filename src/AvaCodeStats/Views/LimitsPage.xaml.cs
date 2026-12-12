@@ -22,6 +22,13 @@ public partial class LimitsPage : UserControl, IPage
     public string Title => "Limits";
 
     private sealed record Metric(string Label, string Value, string Note, string Icon, Brush Ink, Brush Tint);
+    private sealed record ResetRow(SubscriptionKey Key, string Day, string Time, string Name, string Window,
+                                   string Countdown, string Remaining, Brush Ink);
+
+    private void OnReset(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: ResetRow row }) _window.ShowBurn(row.Key);
+    }
 
     private void OnFilter(object sender, RoutedEventArgs e)
     {
@@ -36,7 +43,22 @@ public partial class LimitsPage : UserControl, IPage
         var risks = items.Where(i => i.Insight.RunsOut.HasValue).OrderBy(i => i.Insight.RunsOut).ToList();
         var exhausted = items.Count(i => i.Insight.Exhausted);
         var unknown = items.Count(i => !i.Insight.Current);
-        var next = items.Where(i => i.Insight.Current).MinBy(i => i.Snapshot.PeriodEndUtc);
+        var now = DateTimeOffset.UtcNow;
+        var schedule = items.Where(i => i.Insight.Current && i.Snapshot.PeriodEndUtc > now)
+            .OrderBy(i => i.Snapshot.PeriodEndUtc).ThenBy(i => i.Provider).ThenBy(i => i.Title).ToList();
+        var next = schedule.FirstOrDefault();
+        var unconfirmed = items.Count - schedule.Count + missing.Count;
+        ResetSummary.Text = next is null ? "No confirmed resets" :
+            $"{schedule.Count} upcoming  ·  Next at {next.Snapshot.PeriodEndUtc.ToLocalTime():ddd HH:mm}  ·  Local time";
+        ResetRows.ItemsSource = schedule.Select(i => new ResetRow(i.Key,
+            QuotaInsight.ResetDay(i.Snapshot.PeriodEndUtc, now, TimeZoneInfo.Local),
+            i.Snapshot.PeriodEndUtc.ToLocalTime().ToString("HH:mm"),
+            i.Provider + Privacy.Suffix(s, i.Key.ProviderId, i.Key.AccountId),
+            $"{i.Title}  ·  {Profiles.Label(s.ProfileOf(i.Key.ProviderId, i.Key.AccountId))}",
+            $"in {i.ResetIn}", i.Insight.Exhausted ? "Used up" : $"{i.LeftPercent} left", i.StatusBrush)).ToList();
+        ResetNote.Text = unconfirmed > 0
+            ? $"{unconfirmed} unconfirmed. Check the data gaps below. Select a reset for burn history."
+            : "Each window appears once. Select a reset for burn history.";
         var palette = ThemeService.Current;
         Metric Tile(string label, string value, string note, string icon, Color color) =>
             new(label, value, note, icon, ThemeService.Brush(color), ThemeService.Brush(color, 16));

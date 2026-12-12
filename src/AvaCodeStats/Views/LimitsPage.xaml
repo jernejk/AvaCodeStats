@@ -27,6 +27,48 @@
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
 
+            <Expander x:Name="ResetTracker" Margin="0,0,0,14" HorizontalContentAlignment="Stretch"
+                      AutomationProperties.Name="Reset tracker">
+                <Expander.Header>
+                    <StackPanel>
+                        <TextBlock Text="Reset tracker" Style="{StaticResource BodyStrong}" />
+                        <TextBlock x:Name="ResetSummary" Style="{StaticResource Caption}" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Expander.Header>
+                <StackPanel>
+                    <ItemsControl x:Name="ResetRows" Focusable="False">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Button Click="OnReset" HorizontalContentAlignment="Stretch" HorizontalAlignment="Stretch"
+                                        Background="Transparent" BorderThickness="0" Padding="6,9" Margin="0,1"
+                                        ToolTip="Inspect this quota in Burn">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="1.1*" />
+                                            <ColumnDefinition Width="1.75*" />
+                                            <ColumnDefinition Width="1*" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding Day}" Style="{StaticResource Caption}" />
+                                            <TextBlock Text="{Binding Time}" Style="{StaticResource BodyStrong}" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Margin="10,0">
+                                            <TextBlock Text="{Binding Name}" Style="{StaticResource BodyStrong}" TextWrapping="Wrap" />
+                                            <TextBlock Text="{Binding Window}" Style="{StaticResource Caption}" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2" HorizontalAlignment="Right">
+                                            <TextBlock Text="{Binding Countdown}" Style="{StaticResource BodyStrong}" HorizontalAlignment="Right" />
+                                            <TextBlock Text="{Binding Remaining}" Style="{StaticResource Caption}" Foreground="{Binding Ink}" HorizontalAlignment="Right" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock x:Name="ResetNote" Margin="6,5" Style="{StaticResource Caption}" TextWrapping="Wrap" />
+                </StackPanel>
+            </Expander>
+
             <Border x:Name="FocusCard" Style="{StaticResource Card}" Padding="0" Margin="0,0,0,16">
                 <DockPanel>
                     <Border Width="4" Background="{DynamicResource StatusWarnBrush}" CornerRadius="2" Margin="0,12,0,12" />

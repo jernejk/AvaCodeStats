@@ -214,6 +214,48 @@ public sealed class StoreAndAnalyticsTests : IDisposable
     }
 
     [Fact]
+    public async Task Future_cache_cannot_hide_a_good_reading_or_survive_a_restart()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var valid = At(1, 10, now.AddHours(-1), now.AddDays(1));
+        var future = valid with { TimestampUtc = now.AddHours(5) };
+        var store = new UsageStore(_db);
+        store.Add(future);
+        var collector = new UsageCollector(store, new TokenStore(_db))
+        {
+            Providers = [new FakeProvider("me", call => call == 1 ? [valid] : [future])],
+        };
+        collector.LoadFromHistory();
+        Assert.Empty(collector.Latest);
+        await collector.CollectAsync();
+        await collector.CollectAsync();
+        Assert.Equal(valid, collector.Latest[valid.Key]);
+        var restarted = new UsageCollector(store, new TokenStore(_db));
+        restarted.LoadFromHistory();
+        Assert.Equal(valid.TimestampUtc.ToUnixTimeSeconds(), restarted.Latest[valid.Key].TimestampUtc.ToUnixTimeSeconds());
+    }
+
+    [Fact]
+    public void Historical_pace_without_a_current_reading_stops_at_last_sample()
+    {
+        var points = UsageAnalytics.PaceOverTime([At(1, 10)], At(2, 20), null);
+        Assert.Equal(Start.AddHours(2), points[^1].At);
+        Assert.NotNull(UsageAnalytics.TimeAverage(points, Start, End));
+        Assert.Null(UsageAnalytics.TimeAverage(points, Start.AddHours(3), End));
+    }
+
+    [Fact]
+    public void Reset_day_uses_local_midnight_even_when_the_utc_date_is_unchanged()
+    {
+        var zone = TimeZoneInfo.CreateCustomTimeZone("UTC+10", TimeSpan.FromHours(10), "Local", "Local");
+        var before = new DateTimeOffset(2026, 12, 31, 13, 20, 0, TimeSpan.Zero);
+        Assert.Equal("Today", QuotaInsight.ResetDay(before.AddMinutes(39), before, zone));
+        Assert.Equal("Tomorrow", QuotaInsight.ResetDay(before.AddMinutes(40), before, zone));
+        Assert.Equal(before.AddDays(3).ToOffset(zone.BaseUtcOffset).ToString("ddd d MMM"),
+            QuotaInsight.ResetDay(before.AddDays(3), before, zone));
+    }
+
+    [Fact]
     public async Task Collector_keeps_good_providers_when_one_fails_and_clears_the_error_later()
     {
         var failing = true;

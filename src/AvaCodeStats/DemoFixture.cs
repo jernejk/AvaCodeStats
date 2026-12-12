@@ -55,7 +55,7 @@ internal static class DemoFixture
         Window("antigravity", "Claude & GPT · Weekly", "Ultra", 168, 169, 79, 85);
         collector.Tokens.Upsert(Enumerable.Range(1, 240).Select(i => new TokenEvent(
             i % 2 == 0 ? "codex:default" : "claude-code:default", $"demo-{i}", now.AddHours(-3 * i),
-            $"session-{i / 4}", i % 2 == 0 ? "gpt-6" : "claude-opus-5-5",
+            $"session-{i / 4}", i % 2 == 0 ? "gpt-6-astra" : "claude-opus-5-5",
             random.Next(2000, 50000), random.Next(10000, 150000), 0, 0, random.Next(200, 9000))).ToList());
     }
 }

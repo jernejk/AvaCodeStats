@@ -65,6 +65,7 @@ public sealed class UsageStore
             // An unused rolling window (Antigravity) reports "reset = now + window" on every read;
             // consecutive 0% readings are the same reading even though the period moved.
             && (last.SamePeriodAs(s) || (last.Used == 0 && s.Used == 0))
+            && last.TimestampUtc <= s.TimestampUtc
             && s.TimestampUtc - last.TimestampUtc < HeartbeatInterval)
         {
             return false;
@@ -117,14 +118,15 @@ public sealed class UsageStore
     }
 
     /// <summary>All keys ever recorded, with the latest snapshot of each.</summary>
-    public IReadOnlyList<UsageSnapshot> GetLatestPerKey()
+    public IReadOnlyList<UsageSnapshot> GetLatestPerKey(DateTimeOffset? through = null)
     {
         using var c = Open();
         using var cmd = c.CreateCommand();
         cmd.CommandText = $"""
             {SelectColumns} WHERE id IN (
-                SELECT MAX(id) FROM samples GROUP BY provider, account, metric);
+                SELECT MAX(id) FROM samples WHERE ts_utc <= $through GROUP BY provider, account, metric);
             """;
+        cmd.Parameters.AddWithValue("$through", Iso(through ?? DateTimeOffset.MaxValue));
         return Read(cmd).ToList();
     }
 

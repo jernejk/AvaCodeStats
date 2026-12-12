@@ -6,6 +6,17 @@ public enum ReadingState { Current, Stale, ResetPending, Failed, Invalid }
 public sealed record QuotaInsight(ReadingState State, PaceInfo Pace, TimeSpan Age, bool Hourly, DateTimeOffset AsOf)
 {
     public bool Current => State == ReadingState.Current;
+    public static string ResetDay(DateTimeOffset end, DateTimeOffset now, TimeZoneInfo zone)
+    {
+        var day = TimeZoneInfo.ConvertTime(end, zone).Date;
+        var today = TimeZoneInfo.ConvertTime(now, zone).Date;
+        return (day - today).Days switch
+        {
+            0 => "Today",
+            1 => "Tomorrow",
+            _ => day.ToString("ddd d MMM")
+        };
+    }
     public bool Exhausted => Current && Pace.Status == PaceStatus.Exhausted;
     public DateTimeOffset? RunsOut => Current ? Pace.ProjectedExhaustionUtc : null;
     public bool AtRisk => Exhausted || RunsOut.HasValue;
