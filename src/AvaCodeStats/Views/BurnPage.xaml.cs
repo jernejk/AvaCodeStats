@@ -480,7 +480,7 @@ public partial class BurnPage : UserControl, IPage
         // Usage is 0 at the reset; then every reading; then now.
         var xs = new List<double> { start };
         var ys = new List<double> { 0 };
-        foreach (var s in samples) { xs.Add(s.TimestampUtc.LocalDateTime.ToOADate()); ys.Add(s.Used); }
+        foreach (var s in samples.Where(s => s.TimestampUtc < now)) { xs.Add(s.TimestampUtc.LocalDateTime.ToOADate()); ys.Add(s.Used); }
         xs.Add(nowX); ys.Add(snap.Used);
 
         var m = new ChartModel

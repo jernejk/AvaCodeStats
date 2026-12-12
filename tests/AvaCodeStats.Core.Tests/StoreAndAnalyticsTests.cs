@@ -245,6 +245,17 @@ public sealed class StoreAndAnalyticsTests : IDisposable
     }
 
     [Fact]
+    public void History_uses_observation_time_and_breaks_ties_by_insertion_order()
+    {
+        var store = new UsageStore(_db);
+        store.Add(At(2, 10));
+        store.Add(At(2, 20));
+        store.Add(At(1, 5));
+        Assert.Equal(20, Assert.Single(store.GetLatestPerKey()).Used);
+        Assert.Equal(5, Assert.Single(store.GetLatestPerKey(Start.AddMinutes(90))).Used);
+    }
+
+    [Fact]
     public void Reset_day_uses_local_midnight_even_when_the_utc_date_is_unchanged()
     {
         var zone = TimeZoneInfo.CreateCustomTimeZone("UTC+10", TimeSpan.FromHours(10), "Local", "Local");

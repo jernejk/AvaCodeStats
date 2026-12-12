@@ -124,7 +124,11 @@ public sealed class UsageStore
         using var cmd = c.CreateCommand();
         cmd.CommandText = $"""
             {SelectColumns} WHERE id IN (
-                SELECT MAX(id) FROM samples WHERE ts_utc <= $through GROUP BY provider, account, metric);
+                SELECT id FROM (
+                    SELECT id, ROW_NUMBER() OVER (
+                        PARTITION BY provider, account, metric ORDER BY ts_utc DESC, id DESC
+                    ) AS position FROM samples WHERE ts_utc <= $through
+                ) WHERE position = 1);
             """;
         cmd.Parameters.AddWithValue("$through", Iso(through ?? DateTimeOffset.MaxValue));
         return Read(cmd).ToList();

@@ -59,7 +59,8 @@ public partial class SummaryPopup : Window
         Empty.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         Updated.ToolTip = hidden > 0 ? "5-hour windows at 0% are hidden here; the Limits page shows everything." : null;
         Empty.Text = $"No limits in the {Profiles.Label(s.TrayProfile)} profile yet.";
-        Updated.Text = (_host.Collector.LastCollectedUtc is { } t ? $"Last poll {t.ToLocalTime():HH:mm}" : "Refreshing…")
+        Updated.Text = (_host.IsDemo ? "Synthetic demo  ·  Offline" :
+                        _host.Collector.LastCollectedUtc is { } t ? $"Last poll {t.ToLocalTime():HH:mm}" : "Refreshing…")
                        + (hidden > 0 ? $"  ·  {hidden} idle hidden" : "");
 
         // Keep the bottom edge anchored when the height changes.
