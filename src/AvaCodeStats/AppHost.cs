@@ -23,21 +23,41 @@ internal sealed class AppHost : IDisposable
     private SummaryPopup? _summary;
     private DateTime _summaryClosedAt;
 
-    public AppSettings Settings { get; private set; } = AppSettings.Load();
+    public AppSettings Settings { get; private set; }
     public UsageCollector Collector { get; }
 
     /// <summary>New data, a settings change, or the minute tick (countdowns and pace move with time).</summary>
     public event Action? Changed;
 
-    public AppHost()
+    public bool IsDemo { get; }
+
+    public AppHost(bool demo = false)
     {
+        IsDemo = demo;
+        Settings = demo ? DemoFixture.Settings() : AppSettings.Load();
         Collector = new UsageCollector(new UsageStore(AppSettings.DatabasePath), new TokenStore(AppSettings.DatabasePath));
+        if (demo) DemoFixture.Seed(Collector, DateTimeOffset.UtcNow);
         Collector.LoadFromHistory();
+        if (demo) Collector.UseHistoryAsLastCollection();
         Collector.Updated += (_, _) => Application.Current.Dispatcher.BeginInvoke(OnCollected);
+    }
+
+    public QuotaInsight InsightFor(UsageSnapshot snapshot, DateTimeOffset now) =>
+        QuotaInsight.Evaluate(snapshot, now, Settings, Collector.Errors.ContainsKey($"{snapshot.ProviderId}:{snapshot.AccountId}"));
+
+    public UsageSnapshot? TrayReading()
+    {
+        var s = Settings;
+        var now = DateTimeOffset.UtcNow;
+        return Collector.PickTray(s.TrayKeys.GetValueOrDefault(s.TrayProfile),
+            x => s.InProfile(s.TrayProfile, x.ProviderId, x.AccountId)
+                && s.Subscriptions.Any(c => c.Enabled && c.Provider == x.ProviderId && c.Account == x.AccountId)
+                && InsightFor(x, now).Current, s.Thresholds);
     }
 
     public void Start()
     {
+        if (IsDemo) throw new InvalidOperationException("Demo mode is offline.");
         ThemeService.Initialise(Settings);
         _tray = new TrayIcon(this);
         _poll.Tick += async (_, _) => await RefreshAsync();
@@ -52,7 +72,7 @@ internal sealed class AppHost : IDisposable
     {
         ReadOnly = true;
         Settings.ReadOnly = true;
-        Settings.CopilotSignedIn = CopilotLogs.SignedInLogin(CopilotLogs.DefaultHome);
+        if (!IsDemo) Settings.CopilotSignedIn = CopilotLogs.SignedInLogin(CopilotLogs.DefaultHome);
         ThemeService.Initialise(Settings);
     }
 
@@ -69,12 +89,13 @@ internal sealed class AppHost : IDisposable
     {
         Settings.Save();
         if (themeChanged) ThemeService.Apply(Settings);
-        if (providersChanged) _ = ApplySettingsAsync();
+        if (providersChanged && !ReadOnly) _ = ApplySettingsAsync();
         else RaiseChanged();
     }
 
     public void ReloadSettings()
     {
+        if (ReadOnly) return;
         Settings = AppSettings.Load();
         ThemeService.Apply(Settings);
         _ = ApplySettingsAsync();
@@ -114,9 +135,11 @@ internal sealed class AppHost : IDisposable
     private void OnCollected()
     {
         var enabled = Settings.Subscriptions.Where(s => s.Enabled).Select(s => s.Source).ToHashSet();
+        var now = DateTimeOffset.UtcNow;
         var alerts = AlertRules.Evaluate(
-            Collector.Latest.Values.Where(s => enabled.Contains($"{s.ProviderId}:{s.AccountId}")),
-            Settings, DateTimeOffset.UtcNow,
+            Collector.Latest.Values.Where(s => enabled.Contains($"{s.ProviderId}:{s.AccountId}") &&
+                InsightFor(s, now).Current),
+            Settings, now,
             key => Collector.Tokens.GetValue(key),
             (key, value) => Collector.Tokens.SetValue(key, value));
         foreach (var a in alerts.Take(3)) _tray?.Notify(a);

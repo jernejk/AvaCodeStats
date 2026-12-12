@@ -62,6 +62,8 @@ public sealed class UsageCollector(UsageStore store, TokenStore tokens)
                 _errors.TryRemove(id, out _);
                 foreach (var s in snapshots)
                 {
+                    // A fallback cache may be older than the last live reading. Never roll history back.
+                    if (_latest.TryGetValue(s.Key, out var last) && last.TimestampUtc > s.TimestampUtc) continue;
                     store.Add(s);
                     _latest[s.Key] = s;
                 }

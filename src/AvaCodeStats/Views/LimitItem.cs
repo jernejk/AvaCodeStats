@@ -7,10 +7,13 @@ using AvaCodeStats.Tray;
 namespace AvaCodeStats.Views;
 
 /// <summary>One quota, ready to show (Limits page and summary popup).</summary>
-internal sealed class LimitItem(UsageSnapshot snapshot, PaceInfo pace, DateTimeOffset now)
+internal sealed class LimitItem(UsageSnapshot snapshot, QuotaInsight insight)
 {
     public UsageSnapshot Snapshot { get; } = snapshot;
-    public PaceInfo Pace { get; } = pace;
+    public QuotaInsight Insight { get; } = insight;
+    public PaceInfo Pace => Insight.Pace;
+    public static LimitItem Create(AppHost host, UsageSnapshot snapshot, DateTimeOffset now) =>
+        new(snapshot, host.InsightFor(snapshot, now));
     public SubscriptionKey Key => Snapshot.Key;
 
     public string Provider => ProviderFactory.DisplayName(Snapshot.ProviderId);
@@ -19,20 +22,40 @@ internal sealed class LimitItem(UsageSnapshot snapshot, PaceInfo pace, DateTimeO
     public bool IsFirst { get; set; }
     public double LeftFraction => 1 - Math.Clamp(Snapshot.UsedFraction, 0, 1);
     public double TimeLeftFraction => 1 - Pace.ElapsedFraction;
-    public string LeftPercent => $"{LeftFraction * 100:0}%";
-    public PaceStatus Status => Pace.Status;
+    public string LeftPercent => !Insight.Current ? "—" : $"{LeftFraction * 100:0}%";
+    public PaceStatus Status => Insight.Status;
 
     /// <summary>Counted quotas (Copilot) show counts; percentage-only limits (Claude, Codex) don't.</summary>
     public string Usage => Snapshot.ProviderId == CopilotQuotaParser.ProviderId || Snapshot.Entitlement != 100
         ? $"{Snapshot.Used:N0} of {Snapshot.Entitlement:N0} used"
         : $"{Snapshot.Used:0.#}% used";
 
-    public string PaceText => PaceCalculator.Describe(Pace);
-    public string ResetText => $"Resets in {Fmt.Countdown(Snapshot.PeriodEndUtc - now)}";
-    public string ResetShort => $"↻ {Fmt.Countdown(Snapshot.PeriodEndUtc - now)}";
-    public string ResetTooltip => $"Resets {Snapshot.PeriodEndUtc.ToLocalTime():dddd d MMM HH:mm}";
+    public string Age => Insight.Age.TotalMinutes < 1 ? "just now" : $"{Fmt.Countdown(Insight.Age)} ago";
+    public string PaceText => Insight.State switch
+    {
+        ReadingState.ResetPending => "Awaiting new window",
+        ReadingState.Stale => "Stale reading",
+        ReadingState.Failed => "Refresh failed",
+        ReadingState.Invalid => "Check reading",
+        _ when Insight.RunsOut is { } at => $"Est. out in {Fmt.Countdown(at - Insight.AsOf)}",
+        _ when Insight.Hourly && !Insight.Exhausted => $"{Fmt.Signed(Snapshot.UsedFraction - Pace.ElapsedFraction)} vs even pace",
+        _ => PaceCalculator.Describe(Pace)
+    };
+    public string ResetIn => Snapshot.PeriodEndUtc <= Insight.AsOf ? "Passed" : Fmt.Countdown(Snapshot.PeriodEndUtc - Insight.AsOf);
+    public string ResetText => Snapshot.PeriodEndUtc <= Insight.AsOf ? "Reset passed" : $"Resets in {ResetIn}";
+    public string ResetTooltip => $"Reset · {Snapshot.PeriodEndUtc.ToLocalTime():dddd d MMM HH:mm}";
+    public string Budget => Insight.Budget is { } b
+        ? $"{b:0.##}{(Snapshot.Entitlement == 100 && Snapshot.ProviderId != CopilotQuotaParser.ProviderId ? "%" : "")}/{(Insight.Hourly ? "h" : "day")}"
+        : "—";
+    public string Guidance => !Insight.Current ? $"Last read {Age}  ·  Forecast paused" :
+        Insight.Exhausted ? $"Available again {Snapshot.PeriodEndUtc.ToLocalTime():ddd HH:mm}" :
+        Insight.Reduction is { } cut ? $"Reduce burn by {cut:0.#%} to {Budget}" :
+        $"Budget to reset  ·  {Budget}";
+    public string Detail => !Insight.Current ? $"{PaceText}  ·  {Guidance}. Refresh to check this quota." :
+        Insight.RunsOut is { } at ? $"At the current average, this runs out {Fmt.Countdown(Snapshot.PeriodEndUtc - at)} early. {Guidance} until reset." :
+        $"{Guidance}  ·  Last read {Age}";
 
-    public Brush StatusBrush => ThemeService.Brush(ThemeService.Current.ForStatus(Status));
+    public Brush StatusBrush => ThemeService.Brush(Insight.Current ? ThemeService.Current.ForStatus(Status) : ThemeService.Current.TextSecondary);
     public Brush ProviderBrush => ThemeService.Brush(ThemeService.Current.ForProvider(Snapshot.ProviderId));
 
     public string StatusGlyph => Status switch
@@ -52,14 +75,14 @@ internal sealed class LimitItem(UsageSnapshot snapshot, PaceInfo pace, DateTimeO
                         && s.Subscriptions.Any(c => c.Enabled && c.Provider == x.ProviderId && c.Account == x.AccountId))
             .OrderBy(x => x.ProviderId).ThenBy(x => x.AccountId)
             .ThenBy(x => x.PeriodEndUtc - x.PeriodStartUtc).ThenBy(x => x.MetricName)
-            .Select(x => new LimitItem(x, PaceCalculator.Calculate(x, now, s.Thresholds), now))
+            .Select(x => Create(host, x, now))
             .ToList();
     }
 }
 
 /// <summary>
 /// Quotas of one provider account, shown as one card. Groups and rows keep the order of the items given.
-/// Folded, the card shows only the most pressing quota: worst pace, then least left, then soonest reset.
+/// Folded, the card shows only the most pressing quota: exhausted first, then earliest runout, then pace and remaining quota.
 /// </summary>
 internal sealed class LimitGroup
 {
@@ -90,9 +113,12 @@ internal sealed class LimitGroup
     public string ToggleTip => IsCollapsed ? $"Show all {Items.Count} limits" : "Show only the most pressing limit";
     public string HiddenText => IsCollapsed ? $"+{Items.Count - 1} more" : "";
 
-    /// <summary>The most pressing quota: worst pace, then least left, then soonest reset.</summary>
+    /// <summary>The most pressing quota: exhausted first, then earliest runout, then pace and remaining quota.</summary>
     internal static LimitItem Worst(IEnumerable<LimitItem> items) => items
-        .OrderByDescending(i => AlertRules.Severity(i.Status))
+        .OrderByDescending(i => i.Insight.Exhausted)
+        .ThenByDescending(i => i.Insight.AtRisk)
+        .ThenBy(i => i.Insight.RunsOut)
+        .ThenByDescending(i => AlertRules.Severity(i.Status))
         .ThenBy(i => i.LeftFraction)
         .ThenBy(i => i.Snapshot.PeriodEndUtc)
         .First();

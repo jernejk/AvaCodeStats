@@ -21,7 +21,6 @@ internal sealed class LimitBar : FrameworkElement
 
     public LimitBar()
     {
-        Height = 24;
         SnapsToDevicePixels = true;
         Loaded += (_, _) => ThemeService.Changed += InvalidateVisual;
         Unloaded += (_, _) => ThemeService.Changed -= InvalidateVisual;

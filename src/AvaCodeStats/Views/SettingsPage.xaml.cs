@@ -69,7 +69,8 @@ public partial class SettingsPage : UserControl, IPage
         TrayQuota.ItemsSource = quotas;
         var chosen = s.TrayKeys.GetValueOrDefault(s.TrayProfile) ?? "";
         TrayQuota.SelectedItem = quotas.FirstOrDefault(q => (string)q.Value == chosen) ?? quotas[0];
-        StartWithWindows.IsChecked = StartupRegistration.IsEnabled;
+        StartWithWindows.IsEnabled = !_host.ReadOnly;
+        StartWithWindows.IsChecked = !_host.ReadOnly && StartupRegistration.IsEnabled;
 
         WarnSlider.Value = s.WarnAtPercent;
         CriticalSlider.Value = s.CriticalAtPercent;

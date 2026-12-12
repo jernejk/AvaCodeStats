@@ -14,15 +14,27 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        var demo = e.Args.Contains("--demo", StringComparer.OrdinalIgnoreCase);
+        if (demo)
+        {
+            // Set before the first AppSettings access, even if the caller set AVACODESTATS_DATA.
+            Environment.SetEnvironmentVariable("AVACODESTATS_DATA", System.IO.Directory.CreateTempSubdirectory("AvaCodeStats-demo-").FullName);
+        }
         var shots = Array.IndexOf(e.Args, "--screenshots");
         var tour = Array.IndexOf(e.Args, "--tour");
-        if (shots >= 0 || tour >= 0)
+        if (demo || shots >= 0 || tour >= 0)
         {
             // Read-only and redacted, so it may run next to the tray instance.
             base.OnStartup(e);
             Privacy.Redact = true;
-            _host = new AppHost();
+            _host = new AppHost(demo);
             _host.StartReadOnly();
+            if (shots < 0 && tour < 0)
+            {
+                ShutdownMode = ShutdownMode.OnLastWindowClose;
+                _host.ShowDashboard("limits");
+                return;
+            }
             var at = Math.Max(shots, tour);
             var folder = System.IO.Path.GetFullPath(at + 1 < e.Args.Length ? e.Args[at + 1] : tour >= 0 ? "tour" : "screenshots");
             _ = tour >= 0 ? Screenshots.TourAsync(_host, folder) : Screenshots.RunAsync(_host, folder);

@@ -55,12 +55,12 @@ public class AntigravityGrokTests
     }
 
     [Fact]
-    public void Grok_cache_after_its_reset_counts_as_a_fresh_week()
+    public void Grok_cache_after_reset_does_not_fabricate_a_new_week()
     {
         var after = DateTimeOffset.FromUnixTimeMilliseconds(1795575886908).AddDays(1);
         var s = GrokBotProvider.Parse(GrokCache, "default", after)!;
-        Assert.Equal(0, s.Used);
-        Assert.True(s.PeriodEndUtc > after);
+        Assert.Equal(30.62, s.Used);
+        Assert.Equal(ReadingState.ResetPending, QuotaInsight.Evaluate(s, after, new()).State);
     }
 
     [Fact]

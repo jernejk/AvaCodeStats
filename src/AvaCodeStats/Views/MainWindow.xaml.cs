@@ -30,6 +30,9 @@ public partial class MainWindow : Window
         _host = host;
         InitializeComponent();
         FitToScreen();
+        RefreshButton.IsEnabled = !host.ReadOnly;
+        NavSettings.IsEnabled = !host.IsDemo;
+        if (host.IsDemo) Title += " · Synthetic demo";
         SourceInitialized += (_, _) => ThemeService.ApplyTitleBar(this);
         _host.Changed += OnChanged;
         ThemeService.Changed += OnThemeChanged;
@@ -154,11 +157,14 @@ public partial class MainWindow : Window
     private void UpdateStatus()
     {
         var s = _host.Settings;
-        var errors = _host.Collector.Errors
-            .Where(e => e.Key.Split(':') is [var p, var a] && (_current?.UsesProfile != true || s.InActiveProfile(p, a)))
-            .Select(e => $"{ProviderFactory.DisplayName(e.Key.Split(':')[0])}: {e.Value}")
+        var errors = s.Subscriptions
+            .Where(c => c.Enabled && (_current?.UsesProfile != true || s.InActiveProfile(c.Provider, c.Account)))
+            .Select(c => _host.Collector.Errors.TryGetValue(c.Source, out var error)
+                ? $"{ProviderFactory.DisplayName(c.Provider)}{Privacy.Suffix(s, c.Provider, c.Account)}: {error}" : null)
+            .OfType<string>()
             .ToList();
-        var updated = _host.Collector.LastCollectedUtc is { } t ? $"Updated {t.ToLocalTime():HH:mm}" : "Refreshing…";
+        var updated = _host.IsDemo ? "Synthetic demo  ·  Offline" :
+            _host.Collector.LastCollectedUtc is { } t ? $"Last poll {t.ToLocalTime():HH:mm}" : "Refreshing…";
         Status.Text = errors.Count > 0 ? $"{updated}  ·  {string.Join("  ·  ", errors)}" : updated;
         Status.Foreground = errors.Count > 0
             ? (System.Windows.Media.Brush)FindResource("StatusWarnBrush")
@@ -168,11 +174,9 @@ public partial class MainWindow : Window
     /// <summary>Window and taskbar icon: the ring of the tray profile's quota.</summary>
     private void UpdateIcon()
     {
-        var s = _host.Settings;
-        var snap = _host.Collector.PickTray(s.TrayKeys.GetValueOrDefault(s.TrayProfile),
-            x => s.InProfile(s.TrayProfile, x.ProviderId, x.AccountId), s.Thresholds);
-        var pace = snap is null ? null : PaceCalculator.Calculate(snap, DateTimeOffset.UtcNow, s.Thresholds);
-        var icon = RingRenderer.CreateIcon(64, snap?.UsedFraction ?? 0, pace?.PaceFraction ?? 0, pace?.Status ?? PaceStatus.Unknown, ThemeService.Current.IsDark);
+        var snap = _host.TrayReading();
+        var item = snap is null ? null : LimitItem.Create(_host, snap, DateTimeOffset.UtcNow);
+        var icon = RingRenderer.CreateIcon(64, snap?.UsedFraction ?? 0, item?.Pace.PaceFraction ?? 0, item?.Status ?? PaceStatus.Unknown, ThemeService.Current.IsDark);
         var source = Imaging.CreateBitmapSourceFromHIcon(icon.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
         source.Freeze();
         RingRenderer.DestroyIcon(icon);
