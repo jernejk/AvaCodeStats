@@ -214,12 +214,11 @@ public sealed class CodexProvider(string account, string codexHome, TokenStore t
             var reset = DateTimeOffset.FromUnixTimeSeconds(JsonHelpers.Long(w, "resets_at"));
             var used = JsonHelpers.Num(w, "used_percent");
 
-            // The log only knows the window it last saw; once that window ends, usage is back to 0.
-            while (reset <= now) { reset += window; used = 0; }
+            // A cached window cannot tell us how much was used after its reset.
 
             var name = WindowName(minutes);
             result.Add(new UsageSnapshot(Id, account, $"{slot}_{minutes:0}", name, used, 100, false,
-                reset - window, reset, used == 0 ? now : observed, plan is null ? null : $"ChatGPT {plan}"));
+                reset - window, reset, observed, plan is null ? null : $"ChatGPT {plan}"));
         }
         return result;
     }

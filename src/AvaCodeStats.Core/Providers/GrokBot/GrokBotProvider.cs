@@ -38,7 +38,7 @@ public sealed class GrokBotProvider(string account, string? dataDir) : IUsagePro
         return Task.FromResult(result);
     }
 
-    /// <summary>Parses the cached weekly-usage JSON. A reading whose reset has passed counts as 0% of the new week.</summary>
+    /// <summary>Parses the cached weekly-usage JSON. Keep the original window and observation time even after reset.</summary>
     public static UsageSnapshot? Parse(string json, string account, DateTimeOffset now)
     {
         using var doc = JsonDocument.Parse(json);
@@ -52,7 +52,6 @@ public sealed class GrokBotProvider(string account, string? dataDir) : IUsagePro
         if (reset.ToUnixTimeMilliseconds() <= 0) return null;
 
         var week = TimeSpan.FromDays(7);
-        while (reset <= now) { reset += week; used = 0; readAt = now; }
 
         var plan = JsonHelpers.Str(usage, "unifiedPlanName") ?? JsonHelpers.Str(usage, "grokPlanLabel");
         return new UsageSnapshot(Id, account, "weekly", "Weekly", Math.Round(used, 2), 100, false,

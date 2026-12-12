@@ -42,8 +42,7 @@ internal sealed class TrayIcon : IDisposable
 
     private bool InTrayProfile(UsageSnapshot s) => _host.Settings.InProfile(_host.Settings.TrayProfile, s.ProviderId, s.AccountId);
 
-    public UsageSnapshot? TraySnapshot() =>
-        _host.Collector.PickTray(_host.Settings.TrayKeys.GetValueOrDefault(_host.Settings.TrayProfile), InTrayProfile, _host.Settings.Thresholds);
+    public UsageSnapshot? TraySnapshot() => _host.TrayReading();
 
     private void Render()
     {
@@ -57,15 +56,15 @@ internal sealed class TrayIcon : IDisposable
         if (snap is null)
         {
             next = RingRenderer.CreateIcon(size, 0, 0, PaceStatus.Unknown, dark);
-            tip = $"AvaCodeStats · {profile}\nNo quota data yet";
+            tip = $"AvaCodeStats · {profile}\nNo current quota data";
         }
         else
         {
-            var pace = PaceCalculator.Calculate(snap, DateTimeOffset.UtcNow, _host.Settings.Thresholds);
-            next = RingRenderer.CreateIcon(size, snap.UsedFraction, pace.PaceFraction, pace.Status, dark);
+            var item = Views.LimitItem.Create(_host, snap, DateTimeOffset.UtcNow);
+            next = RingRenderer.CreateIcon(size, snap.UsedFraction, item.Pace.PaceFraction, item.Status, dark);
             tip = $"{ProviderFactory.DisplayName(snap.ProviderId)} {snap.MetricName} · {profile}\n" +
-                  $"{1 - snap.UsedFraction:P0} left · {PaceCalculator.Describe(pace)}\n" +
-                  $"Resets in {Fmt.Countdown(snap.PeriodEndUtc - DateTimeOffset.UtcNow)}";
+                  $"{item.LeftPercent} left · {item.PaceText}\n" +
+                  item.ResetText;
         }
 
         _icon.Icon = next;

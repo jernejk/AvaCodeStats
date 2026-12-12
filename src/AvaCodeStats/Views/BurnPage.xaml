@@ -50,6 +50,8 @@
                 </Border>
             </Grid>
 
+            <TextBlock x:Name="Coverage" Style="{StaticResource Caption}" Foreground="{DynamicResource StatusWarnBrush}"
+                       TextWrapping="Wrap" Visibility="Collapsed" Margin="0,0,0,12" />
             <TextBlock x:Name="Empty" Style="{StaticResource Body}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Visibility="Collapsed" />
 
             <!-- Several quotas at once (all, or one subscription), in shares of each quota. -->
@@ -203,6 +205,9 @@
             </StackPanel>
 
             <StackPanel x:Name="Body">
+                <Border Style="{StaticResource Card}" Margin="0,0,0,12" Padding="16,12">
+                    <TextBlock x:Name="Advice" TextWrapping="Wrap" Style="{StaticResource BodyStrong}" />
+                </Border>
                 <Border Style="{StaticResource Card}" Padding="24">
                     <Grid>
                         <Grid.ColumnDefinitions>

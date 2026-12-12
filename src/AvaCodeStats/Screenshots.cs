@@ -29,7 +29,7 @@ internal static class Screenshots
 
     /// <summary>Page and the dashboard height (DIPs) that shows it without cutting a card in half; a shorter page gets less.</summary>
     private static readonly (string Page, double Height)[] Pages =
-        [("limits", 1274), ("burn", 1500), ("pace", 1500), ("cost", 1180), ("tokens", 1180), ("settings", 1170)];
+        [("limits", 1700), ("burn", 1500), ("pace", 1500), ("cost", 1180), ("tokens", 1180), ("settings", 1170)];
 
     public static async Task RunAsync(AppHost host, string folder)
     {
@@ -51,11 +51,39 @@ internal static class Screenshots
                 await ShrinkToPageAsync(main);
                 await RenderAsync(main, Path.Combine(folder, $"{page}.png"));
             }
+            if (host.IsDemo)
+            {
+                main.Navigate("limits");
+                var limits = (LimitsPage)main.CurrentPage!;
+                main.Height = 800;
+                foreach (var profile in new[] { Profiles.Work, Profiles.Personal, Profiles.Unified })
+                {
+                    host.Settings.ActiveProfile = profile;
+                    host.SaveSettings();
+                    await RenderAsync(main, Path.Combine(folder, $"limits-{profile}.png"));
+                }
+                limits.ResetTracker.IsExpanded = true;
+                await RenderAsync(main, Path.Combine(folder, "resets.png"));
+                limits.ResetTracker.IsExpanded = false;
+                limits.Attention.IsChecked = true;
+                await RenderAsync(main, Path.Combine(folder, "attention.png"));
+                main.Width = 900;
+                await RenderAsync(main, Path.Combine(folder, "compact.png"));
+                main.Width = Width;
+                host.Settings.ThemeMode = "light";
+                host.SaveSettings(themeChanged: true);
+                await RenderAsync(main, Path.Combine(folder, "light.png"));
+                host.Settings.ThemeMode = "dark";
+                host.SaveSettings(themeChanged: true);
+                var stale = LimitItem.For(host, Profiles.Unified).First(i => i.Insight.State == ReadingState.Stale);
+                main.ShowBurn(stale.Key);
+                await RenderAsync(main, Path.Combine(folder, "stale.png"));
+            }
             // Burn opens on the overview; also show one quota in detail (the one most over pace).
             if (WorstQuota(host) is { } worst)
             {
                 main.Width = Width;
-                main.Height = 980;
+                main.Height = 1150;
                 main.ShowBurn(worst.Key);
                 await ShrinkToPageAsync(main);
                 await RenderAsync(main, Path.Combine(folder, "burn-quota.png"));

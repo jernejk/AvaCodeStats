@@ -5,14 +5,107 @@
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <StackPanel Margin="36,4,36,32" MaxWidth="1120" HorizontalAlignment="Stretch">
 
-            <!-- How to read the bars -->
-            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                <Border Width="22" Height="10" CornerRadius="3" Background="{DynamicResource StatusGoodBrush}" VerticalAlignment="Center" />
-                <TextBlock Style="{StaticResource Caption}" Text="Left" Margin="6,0,16,0" VerticalAlignment="Center" />
-                <Border Width="2.5" Height="14" Background="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
-                <TextBlock Style="{StaticResource Caption}" Margin="6,0,0,0" VerticalAlignment="Center"
-                           Text="Even pace: where the bar would end if you spread the quota evenly. Past it, you have budget in hand." />
-            </StackPanel>
+            <ItemsControl x:Name="Metrics" Margin="-5,2,-5,12" Focusable="False">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate><UniformGrid Columns="3" /></ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border Style="{StaticResource Card}" Padding="0" Margin="5,0">
+                            <Border Background="{Binding Tint}" CornerRadius="7" Padding="16,12">
+                                <StackPanel>
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Right" Style="{StaticResource Glyph}" Text="{Binding Icon}" Foreground="{Binding Ink}" />
+                                        <TextBlock Text="{Binding Label}" Style="{StaticResource BodyStrong}" />
+                                    </DockPanel>
+                                    <TextBlock Text="{Binding Value}" Style="{StaticResource BigNumber}" Foreground="{Binding Ink}" Margin="0,1,0,3" />
+                                    <TextBlock Text="{Binding Note}" ToolTip="{Binding Note}" Style="{StaticResource Caption}" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Border>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <Expander x:Name="ResetTracker" Margin="0,0,0,14" HorizontalContentAlignment="Stretch"
+                      AutomationProperties.Name="Reset tracker">
+                <Expander.Header>
+                    <StackPanel>
+                        <TextBlock Text="Reset tracker" Style="{StaticResource BodyStrong}" />
+                        <TextBlock x:Name="ResetSummary" Style="{StaticResource Caption}" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Expander.Header>
+                <StackPanel>
+                    <ItemsControl x:Name="ResetRows" Focusable="False">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Button Click="OnReset" HorizontalContentAlignment="Stretch" HorizontalAlignment="Stretch"
+                                        Background="Transparent" BorderThickness="0" Padding="6,9" Margin="0,1"
+                                        ToolTip="Inspect this quota in Burn">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="1.1*" />
+                                            <ColumnDefinition Width="1.75*" />
+                                            <ColumnDefinition Width="1*" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding Day}" Style="{StaticResource Caption}" />
+                                            <TextBlock Text="{Binding Time}" Style="{StaticResource BodyStrong}" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Margin="10,0">
+                                            <TextBlock Text="{Binding Name}" Style="{StaticResource BodyStrong}" TextWrapping="Wrap" />
+                                            <TextBlock Text="{Binding Window}" Style="{StaticResource Caption}" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2" HorizontalAlignment="Right">
+                                            <TextBlock Text="{Binding Countdown}" Style="{StaticResource BodyStrong}" HorizontalAlignment="Right" />
+                                            <TextBlock Text="{Binding Remaining}" Style="{StaticResource Caption}" Foreground="{Binding Ink}" HorizontalAlignment="Right" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock x:Name="ResetNote" Margin="6,5" Style="{StaticResource Caption}" TextWrapping="Wrap" />
+                </StackPanel>
+            </Expander>
+
+            <Border x:Name="FocusCard" Style="{StaticResource Card}" Padding="0" Margin="0,0,0,16">
+                <DockPanel>
+                    <Border Width="4" Background="{DynamicResource StatusWarnBrush}" CornerRadius="2" Margin="0,12,0,12" />
+                    <Button DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,16,0" Click="OnFocus" Content="View burn  →" />
+                    <StackPanel Margin="16,13,0,14">
+                        <WrapPanel>
+                            <TextBlock x:Name="FocusTitle" Style="{StaticResource BodyStrong}" Margin="0,0,16,0" />
+                            <TextBlock x:Name="FocusTime" Style="{StaticResource BodyStrong}" Foreground="{DynamicResource StatusWarnBrush}" />
+                        </WrapPanel>
+                        <TextBlock Text="{Binding Detail}" TextWrapping="Wrap" Style="{StaticResource Body}" Margin="0,5,0,0" />
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+
+            <DockPanel Margin="0,4,0,0">
+                <Border Style="{StaticResource SegmentedHost}" DockPanel.Dock="Left">
+                    <StackPanel Orientation="Horizontal">
+                        <RadioButton Style="{StaticResource Segment}" Content="All quotas" GroupName="Focus" IsChecked="True" Checked="OnFilter" />
+                        <RadioButton x:Name="Attention" Style="{StaticResource Segment}" Content="Needs attention" GroupName="Focus" Checked="OnFilter" />
+                    </StackPanel>
+                </Border>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Border Width="20" Height="9" CornerRadius="3" Background="{DynamicResource StatusGoodBrush}" VerticalAlignment="Center" />
+                    <TextBlock Style="{StaticResource Caption}" Text="Left" Margin="6,0,16,0" VerticalAlignment="Center" />
+                    <Border Width="2.5" Height="14" Background="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+                    <TextBlock Style="{StaticResource Caption}" Text="Even pace" Margin="6,0,0,0" VerticalAlignment="Center" />
+                </StackPanel>
+            </DockPanel>
+
+            <ItemsControl x:Name="Missing" Focusable="False">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <TextBlock Text="{Binding}" Style="{StaticResource Body}" Foreground="{DynamicResource StatusWarnBrush}"
+                                   Margin="0,12,0,0" TextWrapping="Wrap" />
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
 
             <TextBlock x:Name="Empty" Style="{StaticResource Body}" Margin="0,24,0,0" TextWrapping="Wrap" Visibility="Collapsed"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
@@ -46,10 +139,10 @@
                                             <StackPanel>
                                                 <Rectangle Style="{StaticResource RowDivider}" Margin="12,2" />
                                                 <Border Style="{StaticResource ClickableRow}" Padding="16,9"
-                                                        MouseLeftButtonUp="OnCardClick" ToolTip="Open the burn chart">
+                                                        MouseLeftButtonUp="OnCardClick" ToolTip="{Binding Detail}">
                                                     <Grid>
                                                         <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="220" />
+                                                            <ColumnDefinition Width="190" />
                                                             <ColumnDefinition Width="Auto" SharedSizeGroup="Left" />
                                                             <ColumnDefinition Width="*" />
                                                         </Grid.ColumnDefinitions>
@@ -67,10 +160,11 @@
                                                         </TextBlock>
                                                         <StackPanel Grid.Column="2" VerticalAlignment="Center">
                                                             <c:LimitBar Left="{Binding LeftFraction}" TimeLeft="{Binding TimeLeftFraction}" Status="{Binding Status}" Height="14" />
-                                                            <Grid Margin="0,6,0,0">
-                                                                <TextBlock Text="{Binding Usage}" Style="{StaticResource Caption}" />
-                                                                <TextBlock Text="{Binding ResetText}" ToolTip="{Binding ResetTooltip}" Style="{StaticResource Caption}" HorizontalAlignment="Right" />
-                                                            </Grid>
+                                                            <DockPanel Margin="0,6,0,0">
+                                                                <TextBlock DockPanel.Dock="Right" Text="{Binding ResetText}" ToolTip="{Binding ResetTooltip}" Style="{StaticResource Caption}" Margin="8,0,0,0" />
+                                                                <TextBlock Text="{Binding Usage}" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" />
+                                                            </DockPanel>
+                                                            <TextBlock Text="{Binding Guidance}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,2,0,0" />
                                                         </StackPanel>
                                                     </Grid>
                                                 </Border>

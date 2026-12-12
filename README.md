@@ -18,6 +18,27 @@ A Windows tray app that tracks AI coding subscriptions, shows whether you are bu
   - **Settings**: theme and brand, tray profile and quota, alert levels, which profile each subscription belongs to, polling interval.
 - **Profiles**: Work, Personal, or All. The dashboard and the tray each have their own (switch at the top of the dashboard, in the popup, or in the tray menu).
 
+## Reading quota risk
+
+Open **Reset tracker** on Limits to see the selected profile’s next confirmed resets in local time, earliest first. Each entry shows the window, countdown and quota remaining. Select a row to open Burn. The tracker covers the full profile even when the cards below are filtered. Unconfirmed readings stay out of the countdown.
+
+**Limits** ranks exhausted quotas and the earliest projected runouts first. **Needs attention** narrows the selected profile to those quotas and data gaps. The next reset uses confirmed readings only. Select **View burn** for the earliest forecast or click a quota to inspect its history.
+
+The forecast continues the average since the start of the window. The budget divides the remaining quota by the time until reset, per hour for windows up to a day and per day otherwise. For percentage quotas, 5%/day means five percentage points of the full quota each day. The reduction compares this budget with the period average. The green budget line on Burn shows how to reach the reset without running out early. A short window can run out even within the normal pace tolerance.
+
+A failed refresh, a passed reset or a reading older than three polling intervals (minimum 15 minutes) suspends advice. A successful poll can still return an old cached reading. Expired Codex logs and Grok caches keep their observation time and window until a new reading arrives. Unconfirmed quotas stay available for historical inspection and are excluded from current summaries, automatic tray selection and notifications. Missing subscriptions are enabled accounts without a recorded reading.
+
+## Offline synthetic preview
+
+From the repository root, with the .NET 10 Windows desktop SDK, run the following commands.
+
+```powershell
+dotnet run --project src/AvaCodeStats -c Release -- --demo
+dotnet run --project src/AvaCodeStats -c Release -- --demo --screenshots "$env:TEMP/AvaCodeStats-preview"
+```
+
+Keep **--demo** on both commands. Each run creates a separate temporary database of generated histories, ignores existing settings and skips account lookup, discovery, polling, startup registration and the tray. Close the dashboard to exit. Screenshot mode alone uses recorded data.
+
 ## Screenshots
 
 | Limits: every quota, grouped by subscription | Tray popup |
@@ -32,7 +53,7 @@ A Windows tray app that tracks AI coding subscriptions, shows whether you are bu
 | **Tokens** | **Settings** |
 | <img src="docs/screenshots/tokens.png" alt="Tokens page" width="440"> | <img src="docs/screenshots/settings.png" alt="Settings page" width="440"> |
 
-Click a subscription's header to fold it to its most pressing quota (worst pace, then least left, then soonest reset), as Antigravity is in the popup above.
+Click a subscription's header to fold it to its most pressing quota (exhausted first, then earliest runout, then pace and remaining quota), as Antigravity is in the popup above.
 
 ## What it reads
 

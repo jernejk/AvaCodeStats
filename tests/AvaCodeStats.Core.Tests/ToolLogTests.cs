@@ -69,10 +69,10 @@ public class ToolLogTests
         Assert.Equal(11, weekly.Used);
         Assert.Equal("ChatGPT prolite", weekly.PlanName);
 
-        // After the window ends without a newer reading, usage counts as reset.
+        // An expired log is history, not evidence of a fresh quota.
         var later = CodexProvider.ParseLimits(limits!, "default", now.AddDays(3)).Single();
-        Assert.Equal(0, later.Used);
-        Assert.True(later.PeriodEndUtc > now.AddDays(3));
+        Assert.Equal(weekly, later);
+        Assert.Equal(ReadingState.ResetPending, QuotaInsight.Evaluate(later, now.AddDays(3), new()).State);
     }
 
     [Fact]

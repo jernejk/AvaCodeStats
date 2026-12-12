@@ -139,7 +139,7 @@ public sealed class AppSettings
         return sources;
     }
 
-    public static string DataDirectory { get; } =
+    public static string DataDirectory =>
         Environment.GetEnvironmentVariable("AVACODESTATS_DATA")
         ?? System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AvaCodeStats");
 
