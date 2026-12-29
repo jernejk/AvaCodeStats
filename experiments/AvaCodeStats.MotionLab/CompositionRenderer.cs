@@ -1,0 +1,162 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
+using Windows.System;
+using Windows.UI.Composition;
+using Windows.UI.Composition.Desktop;
+using WinRT;
+
+namespace AvaCodeStats.MotionLab;
+
+// One session belongs to the window's STA. WPF continues pumping messages through shutdown.
+internal sealed class CompositionRenderer : IAsyncDisposable
+{
+    [StructLayout(LayoutKind.Sequential)]
+    struct QueueOptions
+    {
+        public int Size, ThreadType, Apartment;
+    }
+
+    [DllImport("CoreMessaging.dll", ExactSpelling = true)]
+    static extern int CreateDispatcherQueueController(QueueOptions options, out nint controller);
+
+    [ComImport, Guid("29E691FA-4567-4DCA-B319-D0F207EB6807"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface ICompositorDesktopInterop
+    {
+        void CreateDesktopWindowTarget(nint hwnd, [MarshalAs(UnmanagedType.Bool)] bool topmost, out nint target);
+    }
+
+    DispatcherQueueController? ownedQueue;
+    Compositor? compositor;
+    DesktopWindowTarget? target;
+    ContainerVisual? root;
+
+    public void Attach(nint hwnd)
+    {
+        if (DispatcherQueue.GetForCurrentThread() == null)
+        {
+            const int currentThread = 2, sta = 2;
+            var options = new QueueOptions { Size = Marshal.SizeOf<QueueOptions>(), ThreadType = currentThread, Apartment = sta };
+            Marshal.ThrowExceptionForHR(CreateDispatcherQueueController(options, out var rawQueue));
+            try { ownedQueue = DispatcherQueueController.FromAbi(rawQueue); }
+            finally { Marshal.Release(rawQueue); }
+        }
+        compositor = new Compositor();
+        var interop = compositor.As<ICompositorDesktopInterop>();
+        interop.CreateDesktopWindowTarget(hwnd, true, out var rawTarget);
+        try { target = DesktopWindowTarget.FromAbi(rawTarget); }
+        finally { Marshal.Release(rawTarget); }
+        root = compositor.CreateContainerVisual();
+        target.Root = root;
+    }
+
+    public void SetDpi(double scale) => root!.Scale = new((float)scale, (float)scale, 1);
+    public int LayerCount => root!.Children.Count;
+
+    public async Task DrawAsync(Scene scene)
+    {
+        root!.Children.RemoveAll();
+        foreach (var layer in scene.Layers) root.Children.InsertAtTop(Build(compositor!, layer, scene));
+        await compositor!.RequestCommitAsync();
+    }
+
+    static ContainerVisual Build(Compositor c, Layer layer, Scene scene)
+    {
+        var node = c.CreateContainerVisual();
+        var ink = c.CreateShapeVisual();
+        // Shapes are clipped to their local visual. Pad for stroke and antialiasing.
+        static float Extent(Mark m, float axis) => m.Degrees == 0 ? (axis + m.Stroke) / 2
+            : (MathF.Sqrt(m.Width * m.Width + m.Height * m.Height) + m.Stroke) / 2;
+        float rx = MathF.Ceiling(layer.Marks.Max(m => MathF.Abs(m.X) + Extent(m, m.Width))) + 1;
+        float ry = MathF.Ceiling(layer.Marks.Max(m => MathF.Abs(m.Y) + Extent(m, m.Height))) + 1;
+        ink.Size = new(2 * rx, 2 * ry);
+        ink.Offset = new(-rx, -ry, 0);
+        foreach (var m in layer.Marks)
+        {
+            var center = new Vector2(m.X + rx, m.Y + ry);
+            var size = new Vector2(m.Width, m.Height);
+            CompositionSpriteShape item;
+            if (m.Ellipse)
+            {
+                var ellipse = c.CreateEllipseGeometry();
+                ellipse.Center = center;
+                ellipse.Radius = size / 2;
+                item = c.CreateSpriteShape(ellipse);
+            }
+            else
+            {
+                var rectangle = c.CreateRoundedRectangleGeometry();
+                rectangle.Offset = center - size / 2;
+                rectangle.Size = size;
+                rectangle.CornerRadius = new(m.Radius);
+                item = c.CreateSpriteShape(rectangle);
+            }
+            item.CenterPoint = center;
+            item.RotationAngleInDegrees = m.Degrees;
+            static Windows.UI.Color Color(uint v) =>
+                Windows.UI.Color.FromArgb((byte)(v >> 24), (byte)(v >> 16), (byte)(v >> 8), (byte)v);
+            if (m.Edge is uint edge)
+            {
+                var gradient = c.CreateRadialGradientBrush();
+                gradient.EllipseCenter = new(.5f);
+                gradient.EllipseRadius = new(.5f);
+                gradient.GradientOriginOffset = new(-.18f, -.24f);
+                gradient.ColorStops.Add(c.CreateColorGradientStop(0, Color(m.Color)));
+                gradient.ColorStops.Add(c.CreateColorGradientStop(1, Color(edge)));
+                item.FillBrush = gradient;
+            }
+            else if (m.Stroke > 0)
+            {
+                item.StrokeThickness = m.Stroke;
+                item.StrokeBrush = c.CreateColorBrush(Color(m.Color));
+            }
+            else item.FillBrush = c.CreateColorBrush(Color(m.Color));
+            ink.Shapes.Add(item);
+        }
+        node.Children.InsertAtTop(ink);
+        foreach (var child in layer.Children) node.Children.InsertAtTop(Build(c, child, scene));
+
+        var keys = scene.Keys(layer).ToArray();
+        var first = keys[0].Value;
+        node.Offset = first.Offset;
+        node.Scale = new(first.Scale, first.Scale, 1);
+        node.RotationAngleInDegrees = first.Degrees;
+        node.Opacity = first.Alpha;
+        var linear = c.CreateLinearEasingFunction();
+        void Scalar(string property, Func<Pose, float> get)
+        {
+            if (keys.All(k => get(k.Value) == get(first))) return;
+            var a = c.CreateScalarKeyFrameAnimation();
+            a.Duration = scene.Duration;
+            foreach (var (p, value) in keys) a.InsertKeyFrame(p, get(value), linear);
+            node.StartAnimation(property, a);
+        }
+        void Vector(string property, Func<Pose, Vector3> get)
+        {
+            if (keys.All(k => get(k.Value) == get(first))) return;
+            var a = c.CreateVector3KeyFrameAnimation();
+            a.Duration = scene.Duration;
+            foreach (var (p, value) in keys) a.InsertKeyFrame(p, get(value), linear);
+            node.StartAnimation(property, a);
+        }
+        Vector(nameof(node.Offset), p => p.Offset);
+        Vector(nameof(node.Scale), p => new(p.Scale, p.Scale, 1));
+        Scalar(nameof(node.RotationAngleInDegrees), p => p.Degrees);
+        Scalar(nameof(node.Opacity), p => p.Alpha);
+        return node;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            if (target != null) target.Root = null;
+            root?.Dispose();
+            target?.Dispose();
+            compositor?.Dispose();
+        }
+        finally
+        {
+            if (ownedQueue != null) await ownedQueue.ShutdownQueueAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3));
+        }
+    }
+}
