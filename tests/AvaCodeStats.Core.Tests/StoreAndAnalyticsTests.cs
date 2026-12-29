@@ -211,6 +211,25 @@ public sealed class StoreAndAnalyticsTests : IDisposable
     }
 
     [Fact]
+    public void Out_of_order_loads_cannot_replace_newer_or_wider_history_and_excess_keys_do_not_flush_it()
+    {
+        var cache = new UsageHistory.ReadingCache(capacity: 2);
+        var key = At(1, 10).Key;
+        var other = key with { MetricId = "other" };
+        HistoryReading[] full = [HistoryReading.From(At(1, 10)), HistoryReading.From(At(10, 20))];
+        cache.Add(key, 2, Start, End, full);
+        cache.Add(key, 2, Start.AddHours(5), End, [full[1]]);
+        cache.Add(key, 1, Start.AddDays(-1), End, [full[0]]);
+        cache.Add(other, 2, Start, End, [full[0]]);
+        Assert.Same(full, cache.Get(key, 2, Start, End));
+        Assert.Null(cache.Get(other, 2, Start, End));
+        Assert.Null(cache.Get(key, 1, Start, End));
+        cache.Add(other, 3, Start, End, full);
+        Assert.Same(full, cache.Get(other, 3, Start, End));
+        Assert.Null(cache.Get(key, 3, Start, End));
+    }
+
+    [Fact]
     public void Token_events_filter_by_source_in_sql()
     {
         var tokens = new TokenStore(_db);

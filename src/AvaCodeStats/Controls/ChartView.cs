@@ -332,7 +332,8 @@ internal sealed class ChartView : FrameworkElement
     {
         if (s.X.Length < 2) return;
         var width = _plot.Width * VisualTreeHelper.GetDpi(this).DpiScaleX;
-        var indices = !s.Smooth && !s.Dashed && s.X.Length > 4 * width && m.XMax > m.XMin
+        var dense = !s.Smooth && !s.Dashed && s.X.Length > 2 * width && m.XMax > m.XMin;
+        var indices = dense
             ? s.Line.DrawingIndices(m.XMin, width / (m.XMax - m.XMin))
             : Enumerable.Range(0, s.X.Length);
         var pts = indices.Select(i => new Point(Px(s.X[i], m), Py(s.Y[i]))).ToArray();
@@ -340,7 +341,7 @@ internal sealed class ChartView : FrameworkElement
         using (var c = line.Open())
         {
             c.BeginFigure(pts[0], false, false);
-            AddPath(c, pts, s.Smooth);
+            AddPath(c, pts, s.Smooth, dense);
         }
         line.Freeze();
 
@@ -351,7 +352,7 @@ internal sealed class ChartView : FrameworkElement
             {
                 c.BeginFigure(new Point(pts[0].X, _plot.Bottom), true, true);
                 c.LineTo(pts[0], false, false);
-                AddPath(c, pts, s.Smooth);
+                AddPath(c, pts, s.Smooth, dense);
                 c.LineTo(new Point(pts[^1].X, _plot.Bottom), false, false);
             }
             area.Freeze();
@@ -364,15 +365,21 @@ internal sealed class ChartView : FrameworkElement
 
         var pen = new Pen(ThemeService.Brush(s.Color), s.Thickness)
         {
-            LineJoin = PenLineJoin.Round, StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round,
+            LineJoin = dense ? PenLineJoin.Bevel : PenLineJoin.Round, StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round,
             DashStyle = s.Dashed ? new DashStyle([2, 2.5], 0) : null,
         };
+        pen.Freeze();
         dc.DrawGeometry(null, pen, line);
     }
 
     /// <summary>Straight segments, or a Catmull-Rom curve that never dips below the baseline.</summary>
-    private void AddPath(StreamGeometryContext c, Point[] pts, bool smooth)
+    private void AddPath(StreamGeometryContext c, Point[] pts, bool smooth, bool dense)
     {
+        if (dense)
+        {
+            c.PolyLineTo(new ArraySegment<Point>(pts, 1, pts.Length - 1), true, false);
+            return;
+        }
         if (!smooth || pts.Length < 3)
         {
             for (var i = 1; i < pts.Length; i++) c.LineTo(pts[i], true, true);

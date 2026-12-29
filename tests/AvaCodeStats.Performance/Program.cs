@@ -222,7 +222,8 @@ internal static class Program
 
     private static async Task VerifySwitching(Window window, AppHost host)
     {
-        var page = new AnalyticsPage(host, AnalyticsPage.TokensMode);
+        var reports = new AnalyticsPage.ReportCache();
+        var page = new AnalyticsPage(host, AnalyticsPage.TokensMode, reports);
         window.Content = page;
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
         var ranges = ((Panel)page.Range30.Parent).Children.OfType<RadioButton>();
@@ -251,6 +252,20 @@ internal static class Program
         page.Refresh();
         await WaitForChart(page.Chart, previous);
         if (Total() != total + 1) throw new InvalidDataException("Stale report");
+        Select("90d");
+        host.Settings.ActiveProfile = Profiles.Starred;
+        page.Refresh();
+        host.Settings.ActiveProfile = Profiles.Unified;
+        previous = page.Chart.Model;
+        Select("7d");
+        if (page.Chart.Model == previous || Total() != total + 1) throw new InvalidDataException("Lost cached report");
+        var cost = new AnalyticsPage(host, AnalyticsPage.CostMode, reports);
+        window.Content = cost;
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        var costRanges = ((Panel)cost.Range30.Parent).Children.OfType<RadioButton>();
+        costRanges.Single(r => (string)r.Tag == "7d").IsChecked = true;
+        // Both pages render a completed report synchronously; a second SQLite read would still be pending.
+        if (cost.Chart.Model?.Series.Single().Y.Sum() is not > 0) throw new InvalidDataException("Missing shared report");
 
         foreach (var pace in new[] { false, true })
         {
@@ -266,7 +281,7 @@ internal static class Program
             if (model.Series.Count != 12 || model.XMax - model.XMin is < 5 or > 8)
                 throw new InvalidDataException("Superseded range");
         }
-        Console.WriteLine("Rapid switches, profile isolation and token revision passed");
+        Console.WriteLine("Rapid switches, profile isolation, token revision and shared reports passed");
 
         static async Task WaitForChart(ChartView chart, ChartModel? previous)
         {

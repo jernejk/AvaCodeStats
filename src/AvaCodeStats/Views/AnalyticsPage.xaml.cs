@@ -19,27 +19,39 @@ public partial class AnalyticsPage : UserControl, IPage
     private string _range = "30d";
     private Request? _request;
     private CancellationTokenSource? _loading;
-    private readonly Dictionary<Request, TokenReport> _reports = [];
+    private readonly ReportCache _reports;
     private TokenReport? _report;
     private TimeSpan _bucket;
     private Palette? _palette;
 
     /// <summary>What the page last read. The same again would read the same events.</summary>
-    private sealed record Request(DateTimeOffset From, DateTimeOffset To, TimeSpan Bucket, TimeZoneInfo Zone,
+    internal sealed record Request(DateTimeOffset From, DateTimeOffset To, TimeSpan Bucket, TimeZoneInfo Zone,
         string Sources, List<ModelPrice> Pricing, long Revision);
 
-    internal AnalyticsPage(AppHost host, string mode)
+    /// <summary>Shared by Cost and Tokens on the dispatcher. A sliding 24-hour window never repeats.</summary>
+    internal sealed class ReportCache
+    {
+        private readonly List<(Request Key, TokenReport Report)> _daily = [];
+
+        public TokenReport? Get(Request key) => _daily.FirstOrDefault(entry => entry.Key == key).Report;
+
+        public void Add(Request key, TokenReport report)
+        {
+            if (key.Bucket != TimeSpan.FromDays(1)) return;
+            _daily.RemoveAll(entry => entry.Key.Revision < key.Revision || entry.Key == key);
+            if (_daily.Count >= 6) _daily.RemoveAt(0);
+            _daily.Add((key, report));
+        }
+    }
+
+    internal AnalyticsPage(AppHost host, string mode, ReportCache? reports = null)
     {
         _host = host;
         _mode = mode;
+        _reports = reports ?? new ReportCache();
         InitializeComponent();
         Range30.IsChecked = true;
-        Unloaded += (_, _) =>
-        {
-            if (_loading is null) return;
-            _loading.Cancel();
-            _request = null;
-        };
+        Unloaded += (_, _) => CancelLoad();
         Intro.Text = IsCost
             ? "Claude Code, Codex, GitHub Copilot and Antigravity, read from their logs on this PC.\nCost is an API list-price estimate of the same usage."
             : "Claude Code, Codex, GitHub Copilot and Antigravity, read from their logs on this PC.";
@@ -66,6 +78,14 @@ public partial class AnalyticsPage : UserControl, IPage
         if (IsLoaded) FillRows();
     }
 
+    private void CancelLoad()
+    {
+        if (_loading is null) return;
+        _loading.Cancel();
+        _loading = null;
+        _request = null;
+    }
+
     public async void Refresh()
     {
         Request? request = null;
@@ -79,8 +99,7 @@ public partial class AnalyticsPage : UserControl, IPage
             foreach (UIElement part in Parts.Children) part.Visibility = (part == Empty) == (nothing is not null) ? Visibility.Visible : Visibility.Collapsed;
             if (nothing is not null)
             {
-                _loading?.Cancel();
-                _request = null;
+                CancelLoad();
                 return;
             }
             var tokens = _host.Collector.Tokens;
@@ -89,10 +108,10 @@ public partial class AnalyticsPage : UserControl, IPage
             var sourceKey = System.Text.Json.JsonSerializer.Serialize(sources.Order(StringComparer.Ordinal));
             request = new Request(from, to, bucket, TimeZoneInfo.Local, sourceKey, settings.Pricing, tokens.Revision);
             if (request == _request) return;
-            _loading?.Cancel();
-            if (_request?.Revision != request.Revision || _request?.Pricing != request.Pricing) _reports.Clear();
+            CancelLoad();
             _request = request;
-            if (!_reports.TryGetValue(request, out var report))
+            var report = _reports.Get(request);
+            if (report is null)
             {
                 _loading = loading = new CancellationTokenSource();
                 var ct = loading.Token;
@@ -100,12 +119,7 @@ public partial class AnalyticsPage : UserControl, IPage
                 report = await Task.Run(() =>
                     TokenReport.Build(tokens.ReadEvents(from, to, sources, ct), prices, from, to, bucket, request.Zone), ct);
                 if (ct.IsCancellationRequested) return;
-                // A sliding 24-hour window never repeats. Keep only small, completed daily aggregates.
-                if (bucket == TimeSpan.FromDays(1))
-                {
-                    if (_reports.Count >= 6) _reports.Clear();
-                    _reports[request] = report;
-                }
+                _reports.Add(request, report);
             }
             _report = report;
             _bucket = bucket;

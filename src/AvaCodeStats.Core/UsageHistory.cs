@@ -19,37 +19,58 @@ public sealed record OverviewLine(IReadOnlyList<(DateTimeOffset At, double Value
 /// </summary>
 public sealed class UsageHistory(UsageStore store)
 {
-    private const int MaxReadings = 196608;
-    private sealed record Entry(long LastId, DateTimeOffset From, DateTimeOffset Until, HistoryReading[] Rows);
-    private readonly Dictionary<SubscriptionKey, Entry> _cache = [];
-    private readonly Lock _gate = new();
-    private int _size;
+    private readonly ReadingCache _cache = new(196608);
+
+    internal sealed class ReadingCache(int capacity)
+    {
+        private sealed record Entry(DateTimeOffset From, DateTimeOffset Until, HistoryReading[] Rows);
+        private readonly Dictionary<SubscriptionKey, Entry> _entries = [];
+        private readonly Lock _gate = new();
+        private long _revision;
+        private int _size;
+
+        public HistoryReading[]? Get(SubscriptionKey key, long revision, DateTimeOffset from, DateTimeOffset until)
+        {
+            lock (_gate)
+            {
+                return revision == _revision && _entries.TryGetValue(key, out var entry)
+                    && entry.From <= from && entry.Until >= until ? entry.Rows : null;
+            }
+        }
+
+        public void Add(SubscriptionKey key, long revision, DateTimeOffset from, DateTimeOffset until, HistoryReading[] rows)
+        {
+            lock (_gate)
+            {
+                // Loads can finish out of order. Keep the newest revision and the widest useful span.
+                if (revision < _revision) return;
+                if (revision > _revision)
+                {
+                    _entries.Clear();
+                    _size = 0;
+                    _revision = revision;
+                }
+                _entries.TryGetValue(key, out var old);
+                if (old is not null && old.From <= from && old.Until >= until) return;
+                // A dashboard larger than the budget revisits keys in the same order. Bypass excess
+                // reads instead of evicting every entry immediately before it would have been reused.
+                var size = _size - (old?.Rows.Length ?? 0) + rows.Length;
+                if (size > capacity || (old is null && _entries.Count >= 128)) return;
+                _entries[key] = new Entry(from, until, rows);
+                _size = size;
+            }
+        }
+    }
 
     private HistoryReading[] Read(SubscriptionKey key, DateTimeOffset from, DateTimeOffset until, CancellationToken ct)
     {
         var id = store.LastSampleId();
-        lock (_gate)
-        {
-            if (_cache.TryGetValue(key, out var entry) && entry.LastId == id && entry.From <= from && entry.Until >= until)
-                return entry.Rows;
-        }
-
+        if (_cache.Get(key, id, from, until) is { } cached) return cached;
         // Cover the moving right edge too. New inserts invalidate this span even inside the same minute.
-        var end = until.AddDays(1);
+        var end = new DateTimeOffset(until.UtcDateTime.Date.AddDays(1), TimeSpan.Zero);
         var rows = store.ReadHistory(key, from, end, ct);
         ct.ThrowIfCancellationRequested();
-        if (rows.Length > MaxReadings) return rows;
-        lock (_gate)
-        {
-            if (_cache.Remove(key, out var old)) _size -= old.Rows.Length;
-            if (_size + rows.Length > MaxReadings || _cache.Count >= 128)
-            {
-                _cache.Clear();
-                _size = 0;
-            }
-            _cache[key] = new Entry(id, from, end, rows);
-            _size += rows.Length;
-        }
+        _cache.Add(key, id, from, end, rows);
         return rows;
     }
 

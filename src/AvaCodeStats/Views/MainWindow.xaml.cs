@@ -23,6 +23,7 @@ public partial class MainWindow : Window
 {
     private readonly AppHost _host;
     private readonly UsageHistory _history;
+    private readonly AnalyticsPage.ReportCache _reports = new();
     private readonly Dictionary<string, IPage> _pages = [];
     private IPage? _current;
     internal IPage? CurrentPage => _current;
@@ -133,8 +134,8 @@ public partial class MainWindow : Window
         {
             "burn" => new BurnPage(_host, history: _history),
             "pace" => new BurnPage(_host, pace: true, history: _history),
-            "cost" => new AnalyticsPage(_host, AnalyticsPage.CostMode),
-            "tokens" => new AnalyticsPage(_host, AnalyticsPage.TokensMode),
+            "cost" => new AnalyticsPage(_host, AnalyticsPage.CostMode, _reports),
+            "tokens" => new AnalyticsPage(_host, AnalyticsPage.TokensMode, _reports),
             "settings" => new SettingsPage(_host),
             _ => new LimitsPage(_host, this),
         };
