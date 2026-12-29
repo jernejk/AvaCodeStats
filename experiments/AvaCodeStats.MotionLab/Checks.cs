@@ -77,6 +77,23 @@ internal static class Checks
             }
         }
         finally { window.Close(); }
+        foreach (var path in new[] { "still", "wpf", "composition" })
+        {
+            bool ready = false, stopped = false;
+            await Program.PlayAsync(Fixtures.Create("orbit"), path, visible: false,
+                ready: actual =>
+                {
+                    Require(!ready && actual == path, $"Unexpected renderer for {path}");
+                    ready = true;
+                },
+                stopped: cancelled =>
+                {
+                    Require(ready && !stopped && cancelled, $"Unexpected close for {path}");
+                    stopped = true;
+                }, cancelAtReady: true);
+            Require(stopped, $"Missing stop for {path}");
+            Console.WriteLine($"PASS {path} early close and disposal");
+        }
         Console.WriteLine($"PASS hidden session disposed. {elapsed.Elapsed.TotalMilliseconds:F0} ms elapsed.");
     }
 
