@@ -8,7 +8,7 @@ using System.Windows.Media.Animation;
 namespace AvaCodeStats.MotionLab;
 
 // Window and animation callbacks only. None of these is a monitor presentation timestamp.
-internal sealed class PlaybackSignals
+internal sealed class PlaybackSignals(GpuCounters? counters = null)
 {
     [DllImport("user32.dll")]
     static extern bool IsWindowVisible(nint window);
@@ -30,7 +30,9 @@ internal sealed class PlaybackSignals
     {
         window.ContentRendered += (_, _) =>
         {
-            ContentMs ??= ElapsedMs;
+            if (ContentMs != null) return;
+            ContentMs = ElapsedMs;
+            counters?.Begin();
             rendered.TrySetResult();
         };
         window.Closed += (_, _) => Closed = true;
@@ -57,6 +59,7 @@ internal sealed class PlaybackSignals
     }
 
     public Task WaitForContentAsync() => rendered.Task.WaitAsync(TimeSpan.FromSeconds(1));
+    internal Task AnimationDone => animation.Task;
 
     public async Task FinishAsync(bool animated, CancellationToken closed)
     {
