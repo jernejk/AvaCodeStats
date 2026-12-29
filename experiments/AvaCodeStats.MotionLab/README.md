@@ -4,6 +4,12 @@
 
 ## Watch the scenes
 
+[![Luna crosses in front of Terra, then behind it. The right panel follows Terra.](../../docs/motion/orbit.gif)](../../docs/motion/orbit.mp4?raw=true)
+
+**[Luna and Terra · 11.2 seconds · 60 fps MP4](../../docs/motion/orbit.mp4?raw=true)**
+
+Watch the close-up at 2.13 seconds for the eclipse and 2.97 seconds for the transit. At 5.6 seconds Luna gets a solo launch. The close-up isolates the same WPF globe drawings in their original order.
+
 [![Shared orbit and robot lineup](../../docs/motion/launches.gif)](../../docs/motion/launches.mp4?raw=true)
 
 **[Launches · 22.4 seconds · MP4](../../docs/motion/launches.mp4?raw=true)**
@@ -16,7 +22,7 @@ Terra arrives alone, four models share an orbit, a single robot waves and the wh
 
 The reset scatters a few particles. The 2× offer pulses once. Watch the thin line above the chart during refresh, then compare the still announcement.
 
-These are silent, off-screen WPF renders of the synthetic tracks. The videos add chapter titles, close-ups and a progress bar. Each GIF compares two scenes on a loop. The live lab plays one scene at a time.
+These are silent, off-screen WPF renders of the synthetic tracks. The videos add chapter titles, close-ups and a progress bar. The GIFs loop. The live lab plays one scene at a time.
 
 ## Run
 
@@ -34,7 +40,7 @@ dotnet run --configuration Release --no-build -- --experimental verify
 
 Verification checks the timing and ranges of all motion tracks, produces repeatable off-screen WPF frames, checks the still fallback, and submits every scene to a Windows Composition desktop target on an unshown window. It checks the layer count after each commit and shuts down its dispatcher queue. The process runs at idle priority. It requires a functioning compositor and fails if the native renderer is unavailable.
 
-To inspect the artwork without displaying a window, `--experimental sheet` emits a PNG data URL containing eight WPF samples on standard output.
+To inspect the artwork without displaying a window, `--experimental sheet` emits a PNG data URL containing nine WPF samples on standard output.
 
 ## Preview a single scene
 
@@ -52,7 +58,7 @@ Each preview opens one normal window, plays once and closes automatically. Close
 
 | Fixture | Duration | Sample |
 | --- | ---: | --- |
-| `planet` / `orbit` | 5.6 s | Single planet or a shared system with a moon and depth changes |
+| `planet` / `luna` / `orbit` | 5.6 s | Solo Terra, solo Luna or a shared tilted orbit with transits and eclipses |
 | `robot` / `lineup` | 5.6 s | Single robot or four staggered arrivals with waving and blinking |
 | `reset` / `boost` | 3.4 s | Five-hour reset with particles or a temporary 2× offer |
 | `refresh` | 2.2 s | One pass out and back along the two-DIP strip above a static chart |
@@ -60,7 +66,7 @@ Each preview opens one normal window, plays once and closes automatically. Close
 
 ## Measure the two renderers
 
-See [Phase 2 measurements](Measurements.md) for the results, definitions and limits. Run from a Release build. Each invocation prints one JSON report with counters for its own process.
+Read [Phase 3 isolated playback](IsolatedPlayback.md) and the earlier [Phase 2 hidden measurements](Measurements.md). Run from a Release build. Each invocation prints one JSON report with counters for its own process.
 
 ```powershell
 dotnet run --configuration Release --no-build -- --experimental measure hidden wpf orbit
@@ -70,23 +76,35 @@ Replace `wpf` with `composition`, `still` or `disabled`. Keep the same moving fi
 
 For a bounded cleanup test, use `--experimental cancel composition orbit` or `--experimental cancel wpf orbit`. Each creates and closes 100 hidden windows in sequence. The final forced collection is diagnostic only.
 
-On a **dedicated test desktop only**, substitute `window` for `hidden` to show two normal previews. Check `effective` for a still fallback and `complete` for early closure. Discard interrupted or mixed runs. Only the visible commands use normal priority and respect the session's animation policy. The other commands run at idle priority.
+To exercise a shown window without displaying it on your input desktop, run the isolated probe.
+
+```powershell
+dotnet run --configuration Release --no-build -- --experimental measure isolated composition orbit
+```
+
+This creates a separate Win32 desktop for one UI thread and checks that it is inactive before showing either window. It never switches desktops. A failure to establish isolation stops the command. Only accept reports with a successful process exit, `complete` set to true and a single `effective` path matching your request. A visible window style and animation callbacks cannot establish monitor presentation.
+
+For an early-close test, use `--experimental cancel isolated composition orbit`. Replace `composition` with `wpf` or `still` for comparison. Each closes 12 windows after their first WPF content callback and adds a second idle interval past the scene's nominal end. Isolated commands run at idle priority, respect the animation policy and time out after 45 seconds.
+
+On a **dedicated test desktop only**, substitute `window` for `hidden` to show two normal previews. Check `effective` for a still fallback and `complete` for early closure. Discard interrupted or mixed runs. Only the explicit `preview` and `measure window` commands use normal priority.
 
 ## Export the gallery
 
-The lab writes raw BGRA bytes to redirected standard output with `--experimental frames <launches|everyday> <film|pair>`. It never captures the desktop. Use a binary-safe consumer. The lab has no dependency on an encoder.
+The lab writes raw BGRA bytes to redirected standard output with `--experimental frames <launches|everyday|orbit> <film|pair>`. It never captures the desktop. Use a binary-safe consumer. The lab has no dependency on an encoder.
 
 | Layout | Dimensions | Frames per second | Launches | Everyday |
 | --- | --- | ---: | ---: | ---: |
 | `film` | 1280 × 720 | 30 | 672 frames | 384 frames |
 | `pair` | 896 × 288 | 10 | 56 frames | 34 frames |
 
-For the repository videos, the encoder converted BGRA to BT.709 limited-range YUV 4:2:0 and encoded H.264 at CRF 17 with a two-second keyframe interval. Each GIF uses a 192-color palette with no dithering.
+The separate `orbit` reel uses the same dimensions with 672 frames at 60 fps for `film` and 112 frames at 20 fps for `pair`.
+
+For the repository videos, the encoder converted BGRA to BT.709 limited-range YUV 4:2:0 and encoded H.264 at CRF 17 with a 60-frame keyframe interval. Each GIF uses a 192-color palette with no dithering.
 
 ## Scope of the comparison
 
-The two renderers share the 900 × 520 DIP stage, static WPF text, chart and background. The moving shapes come from the same deterministic tracks sampled at 30 points per second with linear interpolation. WPF uses drawing groups and animation clocks. Windows Composition uses shape visuals and compositor keyframes. Playback has no application frame timer. The sample rate describes keyframe spacing. Actual frame delivery needs a separate measurement.
+The two renderers share the 900 × 520 DIP stage, static WPF text, chart and background. The moving shapes come from the same deterministic tracks sampled at 30 points per second with linear interpolation. A change of depth layer uses a single step to prevent a half-transparent handover. WPF uses drawing groups and animation clocks. Windows Composition uses shape visuals and compositor keyframes. Playback has no application frame timer. The sample rate describes keyframe spacing. Actual frame delivery needs a separate measurement.
 
 The checks validate WPF pixels and native scene submission. They cannot establish native pixel parity, delivered frame rate, GPU usage, startup impact in an integrated app or battery cost. Measure those separately with the same fixture, display scaling and power conditions. The harness has no launch feed, event queue, notification hooks, click-through overlay, display fan-out or installer.
 
-The scene timing and fixture categories follow the [RingBar reference gallery](https://github.com/jernejk/duo-ringbar/blob/0d78a3a46a2bd55b04c85dac7e4f3023859f3ade/docs/changes/2026-12-29/README.md#all-animations). See also Microsoft's [WPF visual layer guide](https://learn.microsoft.com/en-us/windows/uwp/composition/using-the-visual-layer-with-wpf) and [dispatcher queue lifetime requirements](https://learn.microsoft.com/en-us/windows/win32/api/dispatcherqueue/nf-dispatcherqueue-createdispatcherqueuecontroller).
+The scene timing and fixture categories follow the [RingBar reference gallery](https://github.com/jernejk/duo-ringbar/blob/c9b36c6e46a5abea53837ef63fbdcd4bd4be2850/docs/changes/2026-12-29/README.md#all-animations). The orbital geometry follows [RingBar's Luna correction](https://github.com/jernejk/duo-ringbar/pull/9). See also Microsoft's [WPF visual layer guide](https://learn.microsoft.com/en-us/windows/uwp/composition/using-the-visual-layer-with-wpf) and [dispatcher queue lifetime requirements](https://learn.microsoft.com/en-us/windows/win32/api/dispatcherqueue/nf-dispatcherqueue-createdispatcherqueuecontroller).

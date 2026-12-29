@@ -31,7 +31,7 @@ internal static class Checks
         foreach (var child in layer.Children) ValidateKeys(scene, child);
     }
 
-    static byte[] Pixels(Board board)
+    internal static byte[] Pixels(Board board)
     {
         var image = board.Snapshot();
         int stride = image.PixelWidth * 4;
@@ -44,6 +44,12 @@ internal static class Checks
     {
         var elapsed = Stopwatch.StartNew();
         Console.WriteLine($"Experimental, synthetic only. Runtime {Environment.Version}.");
+        bool rejected = false;
+        try { IsolatedDesktop.RequireInactive(); }
+        catch (InvalidOperationException) { rejected = true; }
+        Require(rejected, "An unassigned thread must never pass the isolated desktop guard.");
+        Console.WriteLine("PASS isolated desktop guard rejected the ordinary dispatcher");
+        OrbitChecks.Run();
         var window = new Window { Width = Scene.Width, Height = Scene.Height, ShowInTaskbar = false };
         try
         {
@@ -80,7 +86,7 @@ internal static class Checks
         foreach (var path in new[] { "still", "wpf", "composition" })
         {
             bool ready = false, stopped = false;
-            await Program.PlayAsync(Fixtures.Create("orbit"), path, visible: false,
+            await Program.PlayAsync(Fixtures.Create("orbit"), path, Display.Hidden,
                 ready: actual =>
                 {
                     Require(!ready && actual == path, $"Unexpected renderer for {path}");
@@ -100,6 +106,7 @@ internal static class Checks
     // A self-contained image for inspecting the WPF fixtures in headless environments.
     public static Task SheetAsync()
     {
+        const int columns = 3, width = 630, height = 364;
         var sheet = new DrawingVisual();
         using (var dc = sheet.RenderOpen())
         {
@@ -112,11 +119,12 @@ internal static class Checks
                 {
                     "reset" => 1.7f, "refresh" => .65f, "orbit" => 1.35f, _ => 2.15f
                 });
-                dc.DrawImage(board.Snapshot(), new Rect(i % 2 * 630, i / 2 * 364, 630, 364));
+                dc.DrawImage(board.Snapshot(), new Rect(i % columns * width, i / columns * height, width, height));
                 i++;
             }
         }
-        var target = new RenderTargetBitmap(1260, 1456, 96, 96, PixelFormats.Pbgra32);
+        int rows = (Fixtures.Names.Length + columns - 1) / columns;
+        var target = new RenderTargetBitmap(columns * width, height * rows, 96, 96, PixelFormats.Pbgra32);
         target.Render(sheet);
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(target));
