@@ -8,7 +8,7 @@ using WinRT;
 namespace AvaCodeStats.MotionLab;
 
 // One session belongs to the window's STA. WPF continues pumping messages through shutdown.
-internal sealed class CompositionRenderer : IAsyncDisposable
+internal sealed class CompositionRenderer(bool baseline = false) : IAsyncDisposable
 {
     [StructLayout(LayoutKind.Sequential)]
     struct QueueOptions
@@ -31,7 +31,7 @@ internal sealed class CompositionRenderer : IAsyncDisposable
     ContainerVisual? root;
     CompositionScopedBatch? batch;
 
-    public void Attach(nint hwnd)
+    void Initialize()
     {
         if (DispatcherQueue.GetForCurrentThread() == null)
         {
@@ -42,18 +42,35 @@ internal sealed class CompositionRenderer : IAsyncDisposable
             finally { Marshal.Release(rawQueue); }
         }
         compositor = new Compositor();
+        root = compositor.CreateContainerVisual();
+    }
+
+    // The probe owns the complete tree. No window or desktop content is an input.
+    public ContainerVisual Offscreen(float scale)
+    {
+        IsolatedDesktop.RequireInactive();
+        Initialize();
+        var surface = compositor!.CreateContainerVisual();
+        surface.Size = new(Scene.Width * scale, Scene.Height * scale);
+        surface.Children.InsertAtTop(root!);
+        SetDpi(scale);
+        return surface;
+    }
+
+    public void Attach(nint hwnd)
+    {
+        Initialize();
         var interop = compositor.As<ICompositorDesktopInterop>();
         interop.CreateDesktopWindowTarget(hwnd, true, out var rawTarget);
         try { target = DesktopWindowTarget.FromAbi(rawTarget); }
         finally { Marshal.Release(rawTarget); }
-        root = compositor.CreateContainerVisual();
         target.Root = root;
     }
 
     public void SetDpi(double scale) => root!.Scale = new((float)scale, (float)scale, 1);
     public int LayerCount => root!.Children.Count;
 
-    public async Task DrawAsync(Scene scene, PlaybackSignals? signals = null)
+    public async Task DrawAsync(Scene scene, PlaybackSignals? signals = null, float? seek = null)
     {
         batch?.Dispose();
         batch = null;
@@ -65,16 +82,18 @@ internal sealed class CompositionRenderer : IAsyncDisposable
         }
         try
         {
-            foreach (var layer in scene.Layers) root.Children.InsertAtTop(Build(compositor!, layer, scene));
+            foreach (var layer in scene.Layers) root.Children.InsertAtTop(Build(compositor!, layer, scene, seek));
         }
         finally { batch?.End(); }
         await compositor!.RequestCommitAsync();
     }
 
-    static ContainerVisual Build(Compositor c, Layer layer, Scene scene)
+    ContainerVisual Build(Compositor c, Layer layer, Scene scene, float? seek)
     {
         var node = c.CreateContainerVisual();
         var ink = c.CreateShapeVisual();
+        // Preserve partial coverage on fractional-pixel edges, especially the refresh strip.
+        ink.BorderMode = baseline ? CompositionBorderMode.Inherit : CompositionBorderMode.Soft;
         // Shapes are clipped to their local visual. Pad for stroke and antialiasing.
         static float Extent(Mark m, float axis) => m.Degrees == 0 ? (axis + m.Stroke) / 2
             : (MathF.Sqrt(m.Width * m.Width + m.Height * m.Height) + m.Stroke) / 2;
@@ -125,7 +144,7 @@ internal sealed class CompositionRenderer : IAsyncDisposable
             ink.Shapes.Add(item);
         }
         node.Children.InsertAtTop(ink);
-        foreach (var child in layer.Children) node.Children.InsertAtTop(Build(c, child, scene));
+        foreach (var child in layer.Children) node.Children.InsertAtTop(Build(c, child, scene, seek));
 
         var keys = scene.Keys(layer).ToArray();
         var first = keys[0].Value;
@@ -134,6 +153,15 @@ internal sealed class CompositionRenderer : IAsyncDisposable
         node.RotationAngleInDegrees = first.Degrees;
         node.Opacity = first.Opacity;
         var linear = c.CreateLinearEasingFunction();
+        void Start(string property, CompositionAnimation animation)
+        {
+            node.StartAnimation(property, animation);
+            if (seek is not float seconds) return;
+            var controller = node.TryGetAnimationController(property)
+                ?? throw new InvalidOperationException("Missing native animation controller.");
+            controller.Pause();
+            controller.Progress = seconds / scene.Seconds;
+        }
         void Scalar(string property, Func<Pose, float> get)
         {
             if (keys.All(k => get(k.Value) == get(first))) return;
@@ -153,7 +181,7 @@ internal sealed class CompositionRenderer : IAsyncDisposable
                 else a.InsertKeyFrame(p, get(value), linear);
                 previous = value;
             }
-            node.StartAnimation(property, a);
+            Start(property, a);
         }
         void Vector(string property, Func<Pose, Vector3> get)
         {
@@ -161,7 +189,7 @@ internal sealed class CompositionRenderer : IAsyncDisposable
             var a = c.CreateVector3KeyFrameAnimation();
             a.Duration = scene.Duration;
             foreach (var (p, value) in keys) a.InsertKeyFrame(p, get(value), linear);
-            node.StartAnimation(property, a);
+            Start(property, a);
         }
         Vector(nameof(node.Offset), p => p.Offset);
         Vector(nameof(node.Scale), p => new(p.Scale, p.Scale, 1));

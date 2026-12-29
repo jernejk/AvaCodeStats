@@ -40,7 +40,7 @@ internal static class IsolatedDesktop
             throw new InvalidOperationException("The desktop is not confirmed inactive.");
     }
 
-    public static int Run(Func<int> run)
+    public static int Run(Func<int> run, int timeoutSeconds)
     {
         nint handle = 0;
         int result = 1;
@@ -64,7 +64,7 @@ internal static class IsolatedDesktop
         }) { IsBackground = true };
         worker.SetApartmentState(ApartmentState.STA);
         worker.Start();
-        if (!worker.Join(TimeSpan.FromSeconds(45)))
+        if (!worker.Join(TimeSpan.FromSeconds(timeoutSeconds)))
         {
             Console.Error.WriteLine("Isolated playback timed out.");
             return 1;

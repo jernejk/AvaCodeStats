@@ -24,6 +24,10 @@ internal static class Program
 
         Func<Task> action;
         if (args is [_, "verify"]) action = Checks.RunAsync;
+        else if (args is [_, "pixels"] or [_, "pixels", "baseline"])
+            action = () => PixelChecks.RunAsync(args.Length == 3);
+        else if (args is [_, "cadence", _] or [_, "cadence", _, "baseline"] && Measurements.CanMeasure(args[2]))
+            action = () => NativeFrames.RunAsync(args[2], args.Length == 4);
         else if (args is [_, "sheet"]) action = Checks.SheetAsync;
         else if (args is [_, "frames", "launches" or "everyday" or "orbit", "film" or "pair"] && Console.IsOutputRedirected)
             action = () => Reels.WriteAsync(args[2], args[3] == "pair");
@@ -32,10 +36,16 @@ internal static class Program
         else if (args is [_, "measure", "hidden" or "isolated" or "window", "disabled" or "still" or "wpf" or "composition", var fixture]
                  && Measurements.CanMeasure(fixture))
             action = () => Measurements.RunAsync(args[2], args[3], fixture);
+        else if (args is [_, "trial", "isolated" or "window", "still" or "wpf" or "composition", _]
+                     or [_, "trial", "isolated" or "window", "composition", _, "baseline"]
+                 && Measurements.CanMeasure(args[4]))
+            action = () => Measurements.RunAsync(args[2], args[3], args[4], trial: true, baseline: args.Length == 6);
         else if (args is [_, "cancel", "wpf" or "composition", var scene] && Measurements.CanMeasure(scene))
             action = () => Measurements.RunAsync("cancel", args[2], scene);
         else if (args is [_, "cancel", "isolated", "wpf" or "composition" or "still", var close] && Measurements.CanMeasure(close))
             action = () => Measurements.RunAsync("cancel-isolated", args[3], close);
+        else if (args is [_, "lifetime", "isolated", "wpf" or "composition" or "still", var stress] && Measurements.CanMeasure(stress))
+            action = () => Measurements.RunAsync("lifetime", args[3], stress);
         else
         {
             Console.Error.WriteLine("Use --experimental verify | sheet | preview <wpf|composition> <fixture>");
@@ -43,16 +53,20 @@ internal static class Program
             Console.Error.WriteLine("Measure with --experimental measure <hidden|isolated|window> <disabled|still|wpf|composition> <moving fixture>");
             Console.Error.WriteLine("Stress cleanup with --experimental cancel <wpf|composition> <moving fixture>");
             Console.Error.WriteLine("Or --experimental cancel isolated <still|wpf|composition> <moving fixture>");
+            Console.Error.WriteLine("Use --experimental pixels [baseline] or cadence <moving fixture> [baseline]");
+            Console.Error.WriteLine("Use --experimental trial <isolated|window> <still|wpf|composition> <moving fixture> [baseline for composition]");
+            Console.Error.WriteLine("Use --experimental lifetime isolated <still|wpf|composition> <moving fixture>");
             Console.Error.WriteLine(string.Join(" ", Fixtures.Names));
             return 2;
         }
 
-        if (args is not [_, "preview", ..] and not [_, "measure", "window", ..])
+        if (args is not [_, "preview", ..] and not [_, "measure" or "trial", "window", ..])
         {
             using var process = Process.GetCurrentProcess();
             process.PriorityClass = ProcessPriorityClass.Idle;
         }
-        return args is [_, "measure" or "cancel", "isolated", ..] ? IsolatedDesktop.Run(() => Run(action)) : Run(action);
+        return args is [_, "measure" or "cancel" or "trial" or "lifetime", "isolated", ..] or [_, "pixels" or "cadence", ..]
+            ? IsolatedDesktop.Run(() => Run(action), args[1] == "lifetime" ? 90 : 45) : Run(action);
     }
 
     static int Run(Func<Task> action)
@@ -90,10 +104,17 @@ internal static class Program
     static bool AllowMotion() => !SystemParameters.IsRemoteSession &&
         GetSystemPowerStatus(out var power) && power.Saver == 0 && new UISettings().AnimationsEnabled;
 
+    internal static string PowerMode()
+    {
+        if (!GetSystemPowerStatus(out var power)) return "unknown";
+        string source = power.Line switch { 0 => "battery", 1 => "AC", _ => "unknown" };
+        return power.Saver == 0 ? source : source + " saver";
+    }
+
     // The hidden probe builds the same scene but never shows a window or changes desktop settings.
     internal static async Task PlayAsync(Scene requested, string path, Display display,
         Action<string>? ready = null, Action<bool>? stopped = null, bool cancelAtReady = false,
-        PlaybackSignals? signals = null)
+        PlaybackSignals? signals = null, bool baseline = false, List<WeakReference>? owners = null)
     {
         if (display == Display.Isolated) IsolatedDesktop.RequireInactive();
         bool visible = display != Display.Hidden;
@@ -117,13 +138,16 @@ internal static class Program
         Board? board = null;
         try
         {
+            owners?.Add(new(window));
             signals?.Observe(window);
             board = new Board(scene);
+            owners?.Add(new(board));
             window.Content = board;
             if (!visible) new WindowInteropHelper(window).EnsureHandle();
             if (native && scene.Layers.Length > 0)
             {
-                renderer = new();
+                renderer = new(baseline);
+                owners?.Add(new(renderer));
                 try
                 {
                     renderer.Attach(new WindowInteropHelper(window).EnsureHandle());

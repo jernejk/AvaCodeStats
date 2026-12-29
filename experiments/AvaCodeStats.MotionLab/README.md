@@ -2,6 +2,14 @@
 
 **Experimental · disabled by default.** This standalone .NET 10 harness lives outside the AvaCodeStats solution. Running the tray app never starts it. The lab has no project reference to the app, providers or data stores. It uses synthetic artwork, labels and usage values throughout.
 
+## Inspect native edges
+
+[![Measured edge coverage at three scales, beside the WPF chart replay](../../docs/motion/coverage.gif)](../../docs/motion/coverage.mp4?raw=true)
+
+**[Watch the comparison · 17.6 seconds](../../docs/motion/coverage.mp4?raw=true)** · [Phase 4 results and limitations](NativePlayback.md) · [All 54 comparisons](Coverage.csv)
+
+The film pairs WPF replays with measurements from the native visual tree. It shows the chart strip at 150%, 125% and 250% scale, both small notices and two pauses to inspect Luna. The figures come from isolated trials. The video does not show monitor output.
+
 ## Watch the scenes
 
 [![Luna crosses in front of Terra, then behind it. The right panel follows Terra.](../../docs/motion/orbit.gif)](../../docs/motion/orbit.mp4?raw=true)
@@ -38,7 +46,7 @@ With no opt-in, the process prints a disabled message and exits. The flag applie
 dotnet run --configuration Release --no-build -- --experimental verify
 ```
 
-Verification checks the timing and ranges of all motion tracks, produces repeatable off-screen WPF frames, checks the still fallback, and submits every scene to a Windows Composition desktop target on an unshown window. It checks the layer count after each commit and shuts down its dispatcher queue. The process runs at idle priority. It requires a functioning compositor and fails if the native renderer is unavailable.
+Verification checks the pixel comparison and rejection of empty captures, checks the timing and ranges of all motion tracks, produces repeatable off-screen WPF frames, checks the still fallback, and submits every scene to a Windows Composition desktop target on an unshown window. It checks the layer count after each commit and shuts down its dispatcher queue. The process runs at idle priority. It requires a functioning compositor and fails if the native renderer is unavailable.
 
 To inspect the artwork without displaying a window, `--experimental sheet` emits a PNG data URL containing nine WPF samples on standard output.
 
@@ -64,6 +72,24 @@ Each preview opens one normal window, plays once and closes automatically. Close
 | `refresh` | 2.2 s | One pass out and back along the two-DIP strip above a static chart |
 | `still` | 3.8 s | Launch caption with no animated layers |
 
+## Inspect frames and resource lifetime
+
+Build once as above. These commands run at idle priority on a separate, inactive Win32 desktop. They never switch the input desktop. `pixels` and `cadence` require a hardware D3D11 device and working visual capture. They target only the lab's own detached visual tree. No screen, window or cursor is captured.
+
+```powershell
+dotnet run --configuration Release --no-build -- --experimental pixels baseline
+dotnet run --configuration Release --no-build -- --experimental pixels
+dotnet run --configuration Release --no-build -- --experimental cadence orbit
+dotnet run --configuration Release --no-build -- --experimental trial isolated composition orbit
+dotnet run --configuration Release --no-build -- --experimental lifetime isolated composition orbit
+```
+
+- `pixels` prints one JSON object per pose and scale. Require exit code zero and 54 rows. A blank image, invalid orbit control or failed capture invalidates the run. The soft edge candidate also checks coverage and color error. See [how to read the samples](NativePlayback.md#pixel-checks).
+- `cadence` accepts any moving fixture. It reports visual capture timestamps as gaps, with no bitmap readback. Both detached probes deliberately draw the requested fixture even when a visible preview would use the still fallback.
+- `trial` adds process GPU counters and power source to a two-play measurement. Use `composition`, `still` or `wpf` with the same fixture. Reject interrupted runs, wrong renderers and partial counters. Check the sample interval before using a value. Only on a dedicated test desktop, substitute `window` for `isolated` to show the windows on the active display.
+- Append `baseline` to `pixels`, `cadence <fixture>` or `trial <mode> composition <fixture>` for the original inherited borders. Omit it for soft borders.
+- `lifetime` supports only `isolated`. It closes five groups of 12 windows in one process and tracks weak references after a diagnostic collection. Use `still` as a control. The timeout is 90 seconds.
+
 ## Measure the two renderers
 
 Read [Phase 3 isolated playback](IsolatedPlayback.md) and the earlier [Phase 2 hidden measurements](Measurements.md). Run from a Release build. Each invocation prints one JSON report with counters for its own process.
@@ -84,9 +110,9 @@ dotnet run --configuration Release --no-build -- --experimental measure isolated
 
 This creates a separate Win32 desktop for one UI thread and checks that it is inactive before showing either window. It never switches desktops. A failure to establish isolation stops the command. Only accept reports with a successful process exit, `complete` set to true and a single `effective` path matching your request. A visible window style and animation callbacks cannot establish monitor presentation.
 
-For an early-close test, use `--experimental cancel isolated composition orbit`. Replace `composition` with `wpf` or `still` for comparison. Each closes 12 windows after their first WPF content callback and adds a second idle interval past the scene's nominal end. Isolated commands run at idle priority, respect the animation policy and time out after 45 seconds.
+For an early-close test, use `--experimental cancel isolated composition orbit`. Replace `composition` with `wpf` or `still` for comparison. Each closes 12 windows after their first WPF content callback and adds a second idle interval past the scene's nominal end. Isolated window measurements respect the animation policy. Isolated commands time out after 45 seconds, except for the longer lifetime test.
 
-On a **dedicated test desktop only**, substitute `window` for `hidden` to show two normal previews. Check `effective` for a still fallback and `complete` for early closure. Discard interrupted or mixed runs. Only the explicit `preview` and `measure window` commands use normal priority.
+On a **dedicated test desktop only**, substitute `window` for `hidden` to show two normal previews. Check `effective` for a still fallback and `complete` for early closure. Discard interrupted or mixed runs. Only the explicit `preview`, `measure window` and `trial window` commands use normal priority.
 
 ## Export the gallery
 
@@ -105,6 +131,6 @@ For the repository videos, the encoder converted BGRA to BT.709 limited-range YU
 
 The two renderers share the 900 × 520 DIP stage, static WPF text, chart and background. The moving shapes come from the same deterministic tracks sampled at 30 points per second with linear interpolation. A change of depth layer uses a single step to prevent a half-transparent handover. WPF uses drawing groups and animation clocks. Windows Composition uses shape visuals and compositor keyframes. Playback has no application frame timer. The sample rate describes keyframe spacing. Actual frame delivery needs a separate measurement.
 
-The checks validate WPF pixels and native scene submission. They cannot establish native pixel parity, delivered frame rate, GPU usage, startup impact in an integrated app or battery cost. Measure those separately with the same fixture, display scaling and power conditions. The harness has no launch feed, event queue, notification hooks, click-through overlay, display fan-out or installer.
+The pixel probe compares selected poses. The cadence and GPU probes cover visual capture intervals and some process-local work. They cannot establish delivered frame rate, total GPU use, startup impact in an integrated app or battery cost. Measure those separately with the same fixture, display scaling and power conditions. The harness has no launch feed, event queue, notification hooks, click-through overlay, display fan-out or installer.
 
 The scene timing and fixture categories follow the [RingBar reference gallery](https://github.com/jernejk/duo-ringbar/blob/c9b36c6e46a5abea53837ef63fbdcd4bd4be2850/docs/changes/2026-12-29/README.md#all-animations). The orbital geometry follows [RingBar's Luna correction](https://github.com/jernejk/duo-ringbar/pull/9). See also Microsoft's [WPF visual layer guide](https://learn.microsoft.com/en-us/windows/uwp/composition/using-the-visual-layer-with-wpf) and [dispatcher queue lifetime requirements](https://learn.microsoft.com/en-us/windows/win32/api/dispatcherqueue/nf-dispatcherqueue-createdispatcherqueuecontroller).

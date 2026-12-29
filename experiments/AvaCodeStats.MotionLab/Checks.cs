@@ -40,6 +40,23 @@ internal static class Checks
         return bytes;
     }
 
+    static void CheckCoverage()
+    {
+        static byte[] White(params byte[] alpha) => alpha.SelectMany(a => new[] { a, a, a, a }).ToArray();
+        var reference = White(128, 255, 255, 128);
+        Require(PixelChecks.Compare(reference, reference) == (100, 0), "Identical edges must match.");
+        Require(PixelChecks.Compare(White(255, 255, 255, 0), reference) == (71.44, 72.82),
+            "Coverage must count partial pixels and premultiplied color.");
+        var blank = new byte[reference.Length];
+        foreach (var (a, b) in new[] { (blank, reference), (reference, blank), (blank, blank) })
+        {
+            try { PixelChecks.Compare(a, b); }
+            catch (InvalidOperationException) { continue; }
+            throw new InvalidOperationException("A blank image must invalidate the run.");
+        }
+        Console.WriteLine("PASS pixel coverage, premultiplied color and blank-image rejection");
+    }
+
     public static async Task RunAsync()
     {
         var elapsed = Stopwatch.StartNew();
@@ -49,6 +66,7 @@ internal static class Checks
         catch (InvalidOperationException) { rejected = true; }
         Require(rejected, "An unassigned thread must never pass the isolated desktop guard.");
         Console.WriteLine("PASS isolated desktop guard rejected the ordinary dispatcher");
+        CheckCoverage();
         OrbitChecks.Run();
         var window = new Window { Width = Scene.Width, Height = Scene.Height, ShowInTaskbar = false };
         try

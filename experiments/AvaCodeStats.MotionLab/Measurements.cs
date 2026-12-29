@@ -19,23 +19,29 @@ internal static class Measurements
 
     public static bool CanMeasure(string fixture) => fixture != "still" && Fixtures.Names.Contains(fixture);
 
-    public static async Task RunAsync(string mode, string path, string fixture)
+    public static async Task RunAsync(string mode, string path, string fixture,
+        bool trial = false, bool baseline = false)
     {
-        bool cancel = mode is "cancel" or "cancel-isolated";
+        bool lifetime = mode == "lifetime";
+        bool cancel = lifetime || mode is "cancel" or "cancel-isolated";
         var display = mode switch
         {
             "window" => Display.Window,
-            "isolated" or "cancel-isolated" => Display.Isolated,
+            "isolated" or "cancel-isolated" or "lifetime" => Display.Isolated,
             "hidden" or "cancel" => Display.Hidden,
             _ => throw new ArgumentOutOfRangeException(nameof(mode))
         };
         var windows = new List<PlaybackSignals>();
+        var engines = new List<object>();
+        var source = trial ? Program.PowerMode() : null;
         var scene = Fixtures.Create(fixture);
         using var process = Process.GetCurrentProcess();
         var samples = new List<Sample>();
         var actual = new List<string>();
         var clock = Stopwatch.StartNew();
-        int count = cancel ? (display == Display.Isolated ? 12 : 100) : 2;
+        const int burst = 12;
+        int count = lifetime ? 5 * burst : cancel ? (display == Display.Isolated ? burst : 100) : 2;
+        var owners = lifetime ? new List<WeakReference>() : null;
 
         async Task<ulong?> IdleAsync()
         {
@@ -70,7 +76,9 @@ internal static class Measurements
         bool interrupted = false;
         for (int i = 1; i <= count; i++)
         {
-            bool checkpoint = display == Display.Isolated || !cancel || i is 1 or 10 or 50 or 100;
+            await using var counters = trial ? new GpuCounters() : null;
+            bool checkpoint = lifetime ? i == 1 || i % burst == 0 :
+                display == Display.Isolated || !cancel || i is 1 or 10 or 50 or 100;
             void Ready(string effective)
             {
                 actual.Add(effective);
@@ -81,6 +89,11 @@ internal static class Measurements
                 if (cancel && !closed) throw new InvalidOperationException("Cancellation did not reach the window.");
                 interrupted = closed;
                 if (checkpoint) SampleNow($"stop{i}");
+                if (counters != null)
+                {
+                    var percent = counters.Finish();
+                    engines.Add(new { status = percent == null ? "unavailable" : counters.Status, counters.SampleMs, percent });
+                }
             }
 
             if (path == "disabled")
@@ -92,11 +105,20 @@ internal static class Measurements
             else
             {
                 PlaybackSignals? signals = null;
-                if (display != Display.Hidden) windows.Add(signals = new());
-                await Program.PlayAsync(scene, path, display, Ready, Stopped, cancel, signals);
+                if (display != Display.Hidden) windows.Add(signals = new(counters));
+                await Program.PlayAsync(scene, path, display, Ready, Stopped, cancel, signals, baseline, owners);
             }
             if (checkpoint) SampleNow($"closed{i}");
-            if (cancel) await Dispatcher.Yield(DispatcherPriority.Background);
+            if (cancel)
+            {
+                await Dispatcher.Yield(DispatcherPriority.Background);
+                if (lifetime && i % burst == 0 && i < count)
+                {
+                    // Let even the last interrupted animation pass its nominal end.
+                    await Task.Delay(6500);
+                    SampleNow($"rest{i}");
+                }
+            }
             else if (interrupted) break;
             else if (i == 1)
             {
@@ -109,7 +131,7 @@ internal static class Measurements
         var idleCyclesAfter = await IdleAsync();
         SampleNow("afterIdle");
         ulong? idleCyclesLate = null;
-        if (mode == "cancel-isolated")
+        if (lifetime || mode == "cancel-isolated")
         {
             // Even the final interrupted animation has passed its nominal end by this point.
             await Task.Delay(1000);
@@ -131,10 +153,12 @@ internal static class Measurements
         }
         Console.WriteLine(JsonSerializer.Serialize(new
         {
-            mode, path, fixture, plays = actual.Count, effective = actual.Distinct(),
+            mode, path, fixture, trial, baseline, source, endSource = trial ? Program.PowerMode() : null,
+            engines, plays = actual.Count, effective = actual.Distinct(),
             complete = actual.Count == count && (cancel || !interrupted) &&
                 windows.All(w => w.Shown && w.Closed && w.ContentMs.HasValue && !w.TimedOut),
             windows, idleCyclesBefore, idleCyclesAfter, idleCyclesLate,
+            observedWrappers = owners?.Count, survivorsAfterCollection = owners?.Count(o => o.IsAlive),
             samples
         }));
     }
