@@ -23,11 +23,14 @@ internal static class Program
         Func<Task> action;
         if (args is [_, "verify"]) action = Checks.RunAsync;
         else if (args is [_, "sheet"]) action = Checks.SheetAsync;
+        else if (args is [_, "frames", "launches" or "everyday", "film" or "pair"] && Console.IsOutputRedirected)
+            action = () => Reels.WriteAsync(args[2] == "launches", args[3] == "pair");
         else if (args is [_, "preview", "wpf" or "composition", var name] && Fixtures.Names.Contains(name))
             action = () => PreviewAsync(Fixtures.Create(name), args[2] == "composition");
         else
         {
             Console.Error.WriteLine("Use --experimental verify | sheet | preview <wpf|composition> <fixture>");
+            Console.Error.WriteLine("Pipe frames <launches|everyday> <film|pair> to a BGRA encoder.");
             Console.Error.WriteLine(string.Join(" ", Fixtures.Names));
             return 2;
         }

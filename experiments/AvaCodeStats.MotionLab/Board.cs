@@ -11,18 +11,18 @@ internal sealed class Board : FrameworkElement
     readonly DrawingGroup paper = new();
     public DrawingGroup Art { get; } = new();
 
-    public Board(Scene scene)
+    public Board(Scene scene, bool showLabels = true)
     {
         Width = Scene.Width;
         Height = Scene.Height;
-        using (var dc = paper.Open()) DrawPaper(dc, scene);
+        using (var dc = paper.Open()) DrawPaper(dc, scene, showLabels);
         paper.Freeze();
     }
 
     public static Color ColorOf(uint c) => Color.FromArgb((byte)(c >> 24), (byte)(c >> 16), (byte)(c >> 8), (byte)c);
     static SolidColorBrush Fill(uint c) => new(ColorOf(c));
 
-    static void DrawPaper(DrawingContext dc, Scene scene)
+    static void DrawPaper(DrawingContext dc, Scene scene, bool showLabels)
     {
         const uint ice = 0xfff1f5ff, smoke = 0xffa2b4ce, rule = 0xff293958;
         void Text(string words, double x, double y, double size, uint color, bool bold = false, bool center = false)
@@ -40,8 +40,6 @@ internal sealed class Board : FrameworkElement
 
         dc.DrawRectangle(new LinearGradientBrush(ColorOf(0xff172644), ColorOf(0xff090f21), 70),
             null, new Rect(0, 0, Scene.Width, Scene.Height));
-        Text("AVA   /   MOTION LAB", 30, 24, 13, Fixtures.Mint, true);
-        Text("EXPERIMENTAL     •     SAMPLE DATA", 645, 24, 13, smoke, true);
         if (scene.Id == "refresh")
         {
             Panel(new(147, 84, 606, 339), 24);
@@ -70,11 +68,16 @@ internal sealed class Board : FrameworkElement
             Text(scene.Title, 450, y + 13, 22, ice, true, true);
             Text(scene.Detail, 450, y + 49, 15, smoke, center:true);
         }
+        if (!showLabels) return;
+        Text("AVA   /   MOTION LAB", 30, 24, 13, Fixtures.Mint, true);
+        Text("EXPERIMENTAL     •     SAMPLE DATA", 645, 24, 13, smoke, true);
         Text("AvaCodeStats", 30, 479, 14, smoke);
         Text(scene.Id.ToUpperInvariant(), 450, 480, 12, smoke, true, true);
     }
 
-    protected override void OnRender(DrawingContext dc)
+    protected override void OnRender(DrawingContext dc) => Draw(dc);
+
+    public void Draw(DrawingContext dc)
     {
         dc.DrawDrawing(paper);
         dc.DrawDrawing(Art);
