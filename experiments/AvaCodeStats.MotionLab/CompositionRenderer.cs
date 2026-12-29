@@ -29,6 +29,7 @@ internal sealed class CompositionRenderer : IAsyncDisposable
     Compositor? compositor;
     DesktopWindowTarget? target;
     ContainerVisual? root;
+    CompositionScopedBatch? batch;
 
     public void Attach(nint hwnd)
     {
@@ -52,10 +53,21 @@ internal sealed class CompositionRenderer : IAsyncDisposable
     public void SetDpi(double scale) => root!.Scale = new((float)scale, (float)scale, 1);
     public int LayerCount => root!.Children.Count;
 
-    public async Task DrawAsync(Scene scene)
+    public async Task DrawAsync(Scene scene, PlaybackSignals? signals = null)
     {
+        batch?.Dispose();
+        batch = null;
         root!.Children.RemoveAll();
-        foreach (var layer in scene.Layers) root.Children.InsertAtTop(Build(compositor!, layer, scene));
+        if (signals != null)
+        {
+            batch = compositor!.CreateScopedBatch(CompositionBatchTypes.Animation);
+            batch.Completed += (_, _) => signals.AnimationCompleted();
+        }
+        try
+        {
+            foreach (var layer in scene.Layers) root.Children.InsertAtTop(Build(compositor!, layer, scene));
+        }
+        finally { batch?.End(); }
         await compositor!.RequestCommitAsync();
     }
 
@@ -120,14 +132,27 @@ internal sealed class CompositionRenderer : IAsyncDisposable
         node.Offset = first.Offset;
         node.Scale = new(first.Scale, first.Scale, 1);
         node.RotationAngleInDegrees = first.Degrees;
-        node.Opacity = first.Alpha;
+        node.Opacity = first.Opacity;
         var linear = c.CreateLinearEasingFunction();
         void Scalar(string property, Func<Pose, float> get)
         {
             if (keys.All(k => get(k.Value) == get(first))) return;
             var a = c.CreateScalarKeyFrameAnimation();
             a.Duration = scene.Duration;
-            foreach (var (p, value) in keys) a.InsertKeyFrame(p, get(value), linear);
+            var previous = first;
+            StepEasingFunction? step = null;
+            foreach (var (p, value) in keys)
+            {
+                if (property == nameof(node.Opacity) && previous.Hidden != value.Hidden)
+                {
+                    // Transfer the body between layers in a single step, without a cross-fade.
+                    step ??= c.CreateStepEasingFunction(1);
+                    step.IsFinalStepSingleFrame = true;
+                    a.InsertKeyFrame(p, get(value), step);
+                }
+                else a.InsertKeyFrame(p, get(value), linear);
+                previous = value;
+            }
             node.StartAnimation(property, a);
         }
         void Vector(string property, Func<Pose, Vector3> get)
@@ -141,7 +166,7 @@ internal sealed class CompositionRenderer : IAsyncDisposable
         Vector(nameof(node.Offset), p => p.Offset);
         Vector(nameof(node.Scale), p => new(p.Scale, p.Scale, 1));
         Scalar(nameof(node.RotationAngleInDegrees), p => p.Degrees);
-        Scalar(nameof(node.Opacity), p => p.Alpha);
+        Scalar(nameof(node.Opacity), p => p.Opacity);
         return node;
     }
 
@@ -150,6 +175,7 @@ internal sealed class CompositionRenderer : IAsyncDisposable
         try
         {
             if (target != null) target.Root = null;
+            batch?.Dispose();
             root?.Dispose();
             target?.Dispose();
             compositor?.Dispose();

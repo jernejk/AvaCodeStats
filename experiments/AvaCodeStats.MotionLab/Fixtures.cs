@@ -1,21 +1,25 @@
 using static System.MathF;
+using static AvaCodeStats.MotionLab.Globe;
+using static AvaCodeStats.MotionLab.SolarSystem;
 
 namespace AvaCodeStats.MotionLab;
 
 internal static class Fixtures
 {
-    public static readonly string[] Names = ["planet", "orbit", "robot", "lineup", "reset", "boost", "refresh", "still"];
+    public static readonly string[] Names = ["planet", "luna", "orbit", "robot", "lineup", "reset", "boost", "refresh", "still"];
     public const uint Mint = 0xff64efd1, Gold = 0xffffce75, Ink = 0xff121b32;
     private static readonly uint[] Colors = [Gold, 0xffff956b, 0xffee7081, 0xffb096ff];
 
     public static Scene Create(string name) => name switch
     {
-        "planet" or "orbit" => Space(name == "orbit"),
+        "planet" => Space(Terra),
+        "luna" => Space(Luna),
+        "orbit" => Space(Sol, Terra, Luna, Astra),
         "robot" or "lineup" => Robots(name == "lineup"),
         "reset" or "boost" => Notice(name == "boost"),
         "refresh" => new("refresh", "Weekly activity", "Refreshing sample data", 2.2f,
             [new(t => new(270 + 180 * (1 - Cos(Tau * t / 2.2f)), 116), [Box(0, 0, 180, 2, Mint, 1)])]),
-        "still" => Space(true).Still(),
+        "still" => Create("orbit").Still(),
         _ => throw new ArgumentOutOfRangeException(nameof(name))
     };
 
@@ -27,7 +31,7 @@ internal static class Fixtures
         new(0, 0, rx * 2, ry * 2, color, Ellipse: true, Stroke: stroke);
 
     static float Unit(float x) => Math.Clamp(x, 0, 1);
-    static float Pop(float x)
+    internal static float Pop(float x)
     {
         float t = Unit(x) - 1;
         return 1 + 2.5f * t * t * t + 1.5f * t * t;
@@ -49,16 +53,20 @@ internal static class Fixtures
         }
     }
 
-    static Scene Space(bool group)
+    internal static Scene Space(params Globe[] order)
     {
-        var layers = Sparks(group ? 20 : 12).ToList();
-        layers.Add(new(t => new(450, 218, 1, -9, Fade(t)), [Ring(190, 65, 0x6654abcd, 1.5f)]));
-        if (group) layers.Add(new(t => new(450, 218, 1, -9, Fade(t)), [Ring(271, 94, 0x5554abcd, 1.5f)]));
-        Mark[] terra = [Dot(0, 0, 38, 0xff8ff4fa, 0xff3155c4), Box(-12, -13, 23, 14, Mint, 6),
+        var system = new SolarSystem(order);
+        var layers = Sparks(system.Group ? 20 : 12).ToList();
+        Layer Path(float radius, uint colour) =>
+            new(t => new(CentreX, CentreY, 1, Tilt * 180 / PI, Fade(t)),
+                [Ring(radius, radius * Flatten, colour, 1.5f)]);
+        layers.Add(Path(Inner, 0x6654abcd));
+        if (order.Contains(Astra)) layers.Add(Path(Outer, 0x5554abcd));
+        Mark[] terra = [Dot(0, 0, TerraRadius, 0xff8ff4fa, 0xff3155c4), Box(-12, -13, 23, 14, Mint, 6),
             Box(-4, -6, 15, 14, Mint, 5), Box(0, 6, 18, 14, 0xff34c992, 6), Box(-2, 15, 9, 14, 0xff34c992, 4),
             Box(19, -12, 16, 9, 0xff39d992, 5), Box(25, -5, 8, 11, 0xff39d992, 4), Dot(-20, -20, 6, 0x77ffffff)];
-        Mark[] moon = [Dot(0, 0, 14, 0xffeff3ff, 0xff8293bc), Dot(-5, 3, 4, 0x60526583), Dot(6, -4, 2, 0x60526583)];
-        Mark[] giant = [Ring(64, 14, 0xffc8aaff, 5), Dot(0, 0, 41, 0xfff6dfff, 0xff763cdf),
+        Mark[] moon = [Dot(0, 0, LunaRadius, 0xffeff3ff, 0xff8293bc), Dot(-5, 3, 4, 0x60526583), Dot(6, -4, 2, 0x60526583)];
+        Mark[] giant = [Ring(64, 14, 0xffc8aaff, 5), Dot(0, 0, AstraRadius, 0xfff6dfff, 0xff763cdf),
             Box(0, 12, 85, 4, 0xffe9c4ff, 2)];
         var sun = new List<Mark> { Dot(0, 0, 78, 0x18ffb12a), Dot(0, 0, 53, 0xfffff4ad, 0xffff8520) };
         for (int i = 0; i < 24; i++)
@@ -67,32 +75,38 @@ internal static class Fixtures
             sun.Add(Box(r * Sin(angle), -r * Cos(angle), 4, r == 68 ? 20 : 10, Gold, 2) with { Degrees = i * 15 });
         }
 
-        // Split each orbit into back and front passes to cross the central body.
+        // Draw fixed layers on each side of Sol. Within each half Luna can also
+        // pass behind Terra. Only one copy of a body is active at any instant.
+        void Pass(Globe body, Mark[] art, float radius, bool nearSol, bool? nearTerra = null)
+        {
+            if (!order.Contains(body)) return;
+            layers.Add(new(t =>
+            {
+                var point = system.At(body, t);
+                bool hidden = (point.Depth >= 0) != nearSol;
+                if (nearTerra.HasValue)
+                    hidden |= (point.Depth >= system.At(Terra, t).Depth) != nearTerra.Value;
+                return new(point.X, point.Y, point.Radius / radius, 5 * t - 21, Fade(t), hidden);
+            }, art) { Body = body });
+        }
+
         foreach (bool front in new[] { false, true })
         {
             if (front)
             {
-                layers.Add(new(t => new(450, 218, Pop(t / .65f), 20 * t, Fade(t)),
-                    group ? [.. sun] : [Ring(27, 27, Mint, 4), Ring(14, 14, 0xffe5fcff, 3)]));
+                bool hasSun = order.Contains(Sol);
+                layers.Add(new(t => new(CentreX, CentreY, hasSun ? system.At(Sol, t).Radius / 53 : Pop(t / .65f),
+                    20 * t, Fade(t)), hasSun ? [.. sun] : [Ring(27, 27, Mint, 4), Ring(14, 14, 0xffe5fcff, 3)]));
             }
-            for (int j = 0; j < (group ? 3 : 1); j++)
-            {
-                int i = j;
-                layers.Add(new(t =>
-                {
-                    float p = Unit(t / 4.6f);
-                    float a = 5.9f * p * p * (3 - 2 * p) + t * .09f + (i == 2 ? PI : 0);
-                    float r = i == 2 ? 271 : 190;
-                    float x = r * Cos(a), y = .343f * r * Sin(a);
-                    if (i == 1) { x += 62 * Cos(3.7f * t); y += 54 * Sin(3.7f * t); }
-                    float scale = Pop((t - .18f * i) / .8f) * (1 + .2f * Sin(a)) * (group ? 1 : 1.26f);
-                    return new(450 + .988f * x + .156f * y, 218 + .988f * y - .156f * x, scale,
-                        5 * t - 21, (Sin(a) >= 0) == front ? Fade(t) : 0);
-                }, i == 0 ? terra : i == 1 ? moon : giant));
-            }
+            Pass(Astra, giant, AstraRadius, front);
+            if (system.Paired) Pass(Luna, moon, LunaRadius, front, false);
+            Pass(Terra, terra, TerraRadius, front);
+            Pass(Luna, moon, LunaRadius, front, system.Paired ? true : null);
         }
-        return new(group ? "orbit" : "planet", group ? "Four models, one launch" : "Terra has arrived",
-            group ? "Sol    /    Terra    /    Luna    /    Astra" : "A new model is available", 5.6f, [.. layers]);
+        if (!system.Group)
+            return new(order[0] == Luna ? "luna" : "planet", $"{order[0]} has arrived", "A new model is available", 5.6f, [.. layers]);
+        return new("orbit", order.Length == 4 ? "Four models, one launch" : "A shared launch",
+            string.Join("    /    ", order), 5.6f, [.. layers]);
     }
 
     static Scene Robots(bool group)

@@ -8,13 +8,13 @@ namespace AvaCodeStats.MotionLab;
 internal static class WpfRenderer
 {
     // Supplying a time produces a deterministic still without starting any clocks.
-    public static void Draw(DrawingGroup group, Scene scene, float? at = null)
+    public static void Draw(DrawingGroup group, Scene scene, float? at = null, PlaybackSignals? signals = null)
     {
         group.Children.Clear();
-        foreach (var layer in scene.Layers) group.Children.Add(Build(layer, scene, at));
+        foreach (var layer in scene.Layers) group.Children.Add(Build(layer, scene, at, signals));
     }
 
-    static DrawingGroup Build(Layer layer, Scene scene, float? at)
+    static DrawingGroup Build(Layer layer, Scene scene, float? at, PlaybackSignals? signals)
     {
         var pose = layer.At(at ?? 0);
         var scale = new ScaleTransform(pose.Scale, pose.Scale);
@@ -23,7 +23,7 @@ internal static class WpfRenderer
         var group = new DrawingGroup
         {
             Transform = new TransformGroup { Children = { scale, turn, move } },
-            Opacity = pose.Alpha
+            Opacity = pose.Opacity
         };
         foreach (var m in layer.Marks)
         {
@@ -38,7 +38,7 @@ internal static class WpfRenderer
             drawing.Freeze();
             group.Children.Add(drawing);
         }
-        foreach (var child in layer.Children) group.Children.Add(Build(child, scene, at));
+        foreach (var child in layer.Children) group.Children.Add(Build(child, scene, at, signals));
         if (at.HasValue) return group;
 
         var keys = scene.Keys(layer).ToArray();
@@ -46,8 +46,16 @@ internal static class WpfRenderer
         {
             if (keys.All(k => get(k.Value) == get(pose))) return;
             var animation = new DoubleAnimationUsingKeyFrames { Duration = scene.Duration };
+            var previous = pose;
             foreach (var (progress, value) in keys)
-                animation.KeyFrames.Add(new LinearDoubleKeyFrame(get(value), KeyTime.FromPercent(progress)));
+            {
+                var time = KeyTime.FromPercent(progress);
+                animation.KeyFrames.Add(property == DrawingGroup.OpacityProperty && value.Hidden != previous.Hidden
+                    ? new DiscreteDoubleKeyFrame(get(value), time)
+                    : new LinearDoubleKeyFrame(get(value), time));
+                previous = value;
+            }
+            signals?.ObserveClock(animation);
             animation.Freeze();
             target.BeginAnimation(property, animation);
         }
@@ -56,7 +64,7 @@ internal static class WpfRenderer
         Animate(scale, ScaleTransform.ScaleXProperty, p => p.Scale);
         Animate(scale, ScaleTransform.ScaleYProperty, p => p.Scale);
         Animate(turn, RotateTransform.AngleProperty, p => p.Degrees);
-        Animate(group, DrawingGroup.OpacityProperty, p => p.Alpha);
+        Animate(group, DrawingGroup.OpacityProperty, p => p.Opacity);
         return group;
     }
 }
