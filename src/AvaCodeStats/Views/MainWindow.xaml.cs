@@ -83,9 +83,10 @@ public partial class MainWindow : Window
         AppName.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    /// <summary>The pages in the order of the navigation rail, which is also their number on the keyboard.</summary>
+    /// <summary>Keep the original shortcuts, including Ctrl+6 for Settings.</summary>
     private (string Page, RadioButton Button)[] Rail =>
-        [("limits", NavLimits), ("burn", NavBurn), ("pace", NavPace), ("cost", NavCost), ("tokens", NavTokens), ("settings", NavSettings)];
+        [("limits", NavLimits), ("burn", NavBurn), ("pace", NavPace), ("cost", NavCost), ("tokens", NavTokens),
+            ("settings", NavSettings), ("resets", NavResets), ("news", NavNews)];
 
     internal void Navigate(string page)
     {
@@ -97,7 +98,7 @@ public partial class MainWindow : Window
     internal void ShowBurn(SubscriptionKey key, bool fromLimits = false)
     {
         var burn = (BurnPage)Page("burn");
-        burn.Select(key, fromLimits ? () => BackToLimits(key) : null);
+        burn.Select(key, fromLimits ? () => BackToLimits(key) : _current is ResetsPage ? () => Navigate("resets") : null);
         _openingQuota = true;
         try { Navigate("burn"); }
         finally { _openingQuota = false; }
@@ -128,7 +129,7 @@ public partial class MainWindow : Window
     private void OnCanGoBack(object sender, CanExecuteRoutedEventArgs e) => e.CanExecute = _current is BurnPage { CanGoBack: true };
     private void OnGoBack(object sender, ExecutedRoutedEventArgs e) => (_current as BurnPage)?.GoBack();
 
-    /// <summary>Ctrl+1 to Ctrl+6 open the pages.</summary>
+    /// <summary>Ctrl+1 to Ctrl+8 open the pages.</summary>
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
@@ -151,6 +152,8 @@ public partial class MainWindow : Window
             "cost" => new AnalyticsPage(_host, AnalyticsPage.CostMode),
             "tokens" => new AnalyticsPage(_host, AnalyticsPage.TokensMode),
             "settings" => new SettingsPage(_host),
+            "resets" => new ResetsPage(_host, this),
+            "news" => new NewsPage(_host, this),
             _ => new LimitsPage(_host, this),
         };
     }
@@ -203,6 +206,7 @@ public partial class MainWindow : Window
 
     private async void OnRefresh(object sender, RoutedEventArgs e)
     {
+        if (_current is NewsPage news) { news.CheckSources(); return; }
         if (!_host.Collector.IsCollecting) await _host.RefreshAsync();
     }
 

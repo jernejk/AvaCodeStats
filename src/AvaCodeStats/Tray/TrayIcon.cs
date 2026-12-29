@@ -99,6 +99,8 @@ internal sealed class TrayIcon : IDisposable
         var s = _host.Settings;
         var menu = new ContextMenu { Placement = PlacementMode.MousePoint, PlacementTarget = _menuOwner };
         menu.Items.Add(Item("Open dashboard", (_, _) => _host.ShowDashboard(), bold: true));
+        menu.Items.Add(Item("Resets", (_, _) => _host.ShowDashboard("resets")));
+        menu.Items.Add(Item("News", (_, _) => _host.ShowDashboard("news")));
         menu.Items.Add(Item("Summary", (_, _) => _host.ShowSummary()));
         menu.Items.Add(Item("Refresh now", async (_, _) => await _host.RefreshAsync()));
         menu.Items.Add(new Separator());

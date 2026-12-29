@@ -2,7 +2,7 @@
 
 A Windows tray app that tracks AI coding subscriptions, shows whether you are burning them faster than an even pace, and keeps a history of usage, tokens and cost.
 
-[29 December 2026 · Plan for an early reset, see the cache mix and compare subscription fees](docs/changes/2026-12-29/README.md)
+[29 December 2026 · Explore Resets and News, plan for an early reset and compare subscription fees](docs/changes/2026-12-29/README.md)
 
 <img src="docs/tour.gif" alt="Showcase: the tray ring, the popup, starred quotas, Burn, one quota in detail, Pace for Work / Personal / All, and the four looks" width="760">
 
@@ -19,8 +19,10 @@ https://github.com/user-attachments/assets/dfb476fc-02a5-49bb-9b48-9fe1f58508c7
   - **Pace**: the same choice of quotas, as how far each one is over (+) or under (−) an even pace over time: the share used minus the share of the period gone, from −100% to +100%. Over pace is shaded amber, deepening to red towards +100%, and under pace green. Between readings the line falls as time passes, and it starts again from 0 at each reset. It also shows the quotas furthest over and under pace, the average now and over the range, and a table with a bar either side of even pace.
   - **Weekly+** (on Burn and Pace) leaves out the 5-hour and daily windows, whose sawtooth hides the weekly and monthly trend; **All** shows them too.
   - **Cost / Tokens**: Claude Code, Codex, GitHub Copilot and Antigravity usage from their logs on this PC. It covers the past 24 hours, 7, 30 or 90 days, split by tool and model, plus cache savings and a breakdown by day. Cost is an API list-price estimate. Claude, Codex and Copilot have their own colours in the charts and other tools are a dashed grey, because a line chart can't keep a fourth colour apart from the other three.
-  - **Settings**: theme and brand, tray profile and quota, alert levels, which profile each subscription belongs to, polling interval.
-  - **Keyboard**: Tab reaches every quota and Enter opens it, the left arrow moves on to its star and Space sets it, Alt+Left goes back, Ctrl+1 to Ctrl+6 open the pages, and F5 refreshes.
+  - **Resets** shows the local timeline, upcoming deadlines and recent changes in each limit. Choose 7, 30 or 90 days. Filter the log to early resets or weekly and longer limits. Select a row to open Burn.
+  - **News** brings together public reset posts, applicable Codex forecasts, model launches and selected offers. Choose the sources here or in Settings. Both new pages also open from Limits and the tray menu.
+  - **Settings** includes the theme, brand, tray profile and quota, alerts, subscriptions, polling interval and public sources.
+  - **Keyboard** shortcuts include Tab to reach a quota, Enter to open it and Alt+Left to go back. Ctrl+1 through Ctrl+6 retain their existing pages, Ctrl+7 opens Resets and Ctrl+8 opens News. F5 refreshes public sources on News and usage elsewhere.
 - **Profiles**: Starred, Work, Personal, or All. The dashboard and the tray each have their own (switch at the top of the dashboard, in the popup, or in the tray menu).
 - **Starred** holds the quotas you want to follow, one by one, from any subscription: say, the weekly ones without their 5-hour windows. Star them on the Limits page or in a quota's burn view. The tray ring, the popup, Limits, Burn and Pace can show just those; Cost and Tokens then show the subscriptions they belong to.
 
@@ -62,7 +64,7 @@ Snapshots are stored in SQLite every 5 minutes: changes always, unchanged readin
 
 Data lives in `%LOCALAPPDATA%\AvaCodeStats` (`settings.json`, `usage.db` and the optional `public-news.json` cache). Set `AVACODESTATS_DATA` to use another folder.
 
-**Settings → Public news** has two independent switches, both off by default. Forecasts read two public trackers for Codex. Lab news reads official OpenAI and Claude releases and includes selected dated offers. The dashboard makes anonymous requests for enabled providers. The [source list and privacy details](docs/changes/2026-12-29/README.md#sources-and-privacy) cover caching, expiry, eligibility and offline use.
+**Resets** works offline from the existing SQLite history. **News → Public sources** has three independent switches, all off by default. Announcements use public posts indexed by tokenusage.dev, forecasts use two Codex trackers and lab news uses official OpenAI and Claude releases and selected dated offers. The dashboard makes anonymous requests for enabled providers. The [source list and privacy details](docs/changes/2026-12-29/README.md#sources-and-privacy) cover caching, expiry, eligibility and offline use.
 
 Enter optional monthly USD fees under **Subscriptions** to compare estimated local API value with prorated fees. **Who does the work** on Limits uses the same 30-day report as Cost. Select **See Cost** to inspect the calculation.
 
@@ -80,6 +82,9 @@ Most settings are in the dashboard's **Settings** page. Everything is also in `s
   "warnAtPercent": 75,                  // 0 = off
   "criticalAtPercent": 90,
   "codexLiveUsage": true,
+  "resetAnnouncements": false,
+  "resetForecasts": false,
+  "labNews": false,
   "copilotLogsAccount": "jk-avanade",   // Copilot logs on this PC count under this login; default: the Copilot app's account
   "subscriptions": [
     { "provider": "github-copilot", "account": "jk-avanade", "profile": "work" },
@@ -112,7 +117,7 @@ Implement `IUsageProvider` in `src/AvaCodeStats.Core/Providers/<Name>/`. It retu
 
 ```powershell
 dotnet test
-dotnet run --project src/AvaCodeStats -- --open limits   # also: burn | pace | cost | tokens
+dotnet run --project src/AvaCodeStats -- --open limits   # also: burn | pace | cost | tokens | settings | resets | news
 ./scripts/install.ps1                                    # publishes to %LOCALAPPDATA%\Programs\AvaCodeStats and starts it
 dotnet run --project src/AvaCodeStats -- --screenshots artifacts/shots   # pictures of every page and the popup, from your usage
 ./scripts/showcase.ps1                                                   # remakes the pictures and the video above (needs uv)

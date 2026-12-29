@@ -6,6 +6,29 @@
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <StackPanel Margin="36,4,36,32" MaxWidth="1120" HorizontalAlignment="Stretch">
 
+            <UniformGrid Columns="2" Margin="0,0,0,14">
+                <Border Style="{StaticResource Card}" Padding="2" Margin="0,0,6,0">
+                    <Button x:Name="OpenResets" Style="{StaticResource ClickableRow}" Padding="12,9"
+                            AutomationProperties.AutomationId="OpenResets" AutomationProperties.Name="{Binding Text, ElementName=NextReset}" Click="OnResets">
+                        <DockPanel>
+                            <TextBlock Style="{StaticResource Glyph}" Text="&#xE81C;" Margin="0,0,10,0" />
+                            <TextBlock Style="{StaticResource Glyph}" Text="&#xE76C;" DockPanel.Dock="Right" FontSize="12" />
+                            <TextBlock x:Name="NextReset" Style="{StaticResource BodyStrong}" TextTrimming="CharacterEllipsis" />
+                        </DockPanel>
+                    </Button>
+                </Border>
+                <Border Style="{StaticResource Card}" Padding="2" Margin="6,0,0,0">
+                    <Button x:Name="OpenNews" Style="{StaticResource ClickableRow}" Padding="12,9"
+                            AutomationProperties.AutomationId="OpenNews" AutomationProperties.Name="{Binding Text, ElementName=NewsSummary}" Click="OnNews">
+                        <DockPanel>
+                            <TextBlock Style="{StaticResource Glyph}" Text="&#xE789;" Margin="0,0,10,0" />
+                            <TextBlock Style="{StaticResource Glyph}" Text="&#xE76C;" DockPanel.Dock="Right" FontSize="12" />
+                            <TextBlock x:Name="NewsSummary" Style="{StaticResource BodyStrong}" TextTrimming="CharacterEllipsis" />
+                        </DockPanel>
+                    </Button>
+                </Border>
+            </UniformGrid>
+
             <!-- How to read the bars -->
             <StackPanel x:Name="Legend" Orientation="Horizontal" Margin="0,0,0,8">
                 <Border Width="22" Height="10" CornerRadius="3" Background="{DynamicResource StatusGoodBrush}" VerticalAlignment="Center" />

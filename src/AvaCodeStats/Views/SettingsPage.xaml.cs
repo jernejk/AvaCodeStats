@@ -106,23 +106,8 @@ public partial class SettingsPage : UserControl, IPage
         InPlace.SetItems(PollMinutes, intervals);
         PollMinutes.SelectedItem = intervals.First(c => c.Value.Equals(interval));
         CodexLive.IsChecked = s.CodexLiveUsage;
-        ResetForecasts.IsChecked = s.ResetForecasts;
-        LabNews.IsChecked = s.LabNews;
-        Snooze.Content = s.NewsSnoozedUntil is { } until && until > DateTimeOffset.UtcNow
-            ? $"Resume now (paused until {until.ToLocalTime():HH:mm})" : "Pause news for 1 hour";
-        Snooze.IsEnabled = s.LabNews || s.ResetForecasts;
+        Sources.Refresh(_host);
         _loading = false;
-    }
-
-    private void OnNews(object sender, RoutedEventArgs e)
-    {
-        if (_loading) return;
-        var s = _host.Settings;
-        s.ResetForecasts = ResetForecasts.IsChecked == true;
-        s.LabNews = LabNews.IsChecked == true;
-        if (sender == Snooze)
-            s.NewsSnoozedUntil = s.NewsSnoozedUntil > DateTimeOffset.UtcNow ? null : DateTimeOffset.UtcNow.AddHours(1);
-        _host.SaveSettings();
     }
 
     private static string Percent(int v) => v == 0 ? "Off" : $"{v}%";

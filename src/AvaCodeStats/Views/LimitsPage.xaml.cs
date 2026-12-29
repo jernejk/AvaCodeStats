@@ -31,7 +31,15 @@ public partial class LimitsPage : UserControl, IPage
         var items = LimitItem.For(_host, s.ActiveProfile, _kept);
         var now = DateTimeOffset.UtcNow;
         foreach (var item in items) item.Forecast = ForecastRow.For(_host, item, now);
-        var news = _host.News(now).Items;
+        var view = _host.News(now);
+        var news = view.Items;
+        var next = items.Where(i => !i.HasReset && ResetLog.Valid(i.Snapshot)).MinBy(i => i.Snapshot.PeriodEndUtc);
+        NextReset.Text = next == null ? "Resets · See local history" :
+            $"Resets · {next.Provider} {next.Title} in {Fmt.Countdown(next.Snapshot.PeriodEndUtc - now)}";
+        NewsSummary.Text = "News · " + (s.NewsSnoozedUntil > now ? "Paused" :
+            !s.ResetAnnouncements && !s.LabNews && !s.ResetForecasts ? "Choose your sources" :
+            items.Any(i => i.Forecast != null) ? "Codex reset forecast" :
+            news.FirstOrDefault()?.Update.Title ?? view.Posts.FirstOrDefault()?.Title ?? "See sources and updates");
         FromLabs.Visibility = news.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         InPlace.SetItems(NewsItems, news.Select(b => new Story(b.Update, b.IsNew)).ToList());
         Activity.Refresh(_host, _window);
@@ -44,6 +52,9 @@ public partial class LimitsPage : UserControl, IPage
         Empty.Visibility = items.Count == 0 && pools.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         Empty.Text = _host.NothingStarred(s.ActiveProfile, "Choose All") ?? _host.NothingYet("limits", s.ActiveProfile);
     }
+
+    private void OnResets(object sender, RoutedEventArgs e) => _window.Navigate("resets");
+    private void OnNews(object sender, RoutedEventArgs e) => _window.Navigate("news");
 
     private sealed record Story(LabUpdate Update, bool IsNew)
     {

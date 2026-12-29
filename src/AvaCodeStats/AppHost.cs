@@ -37,6 +37,7 @@ internal sealed class AppHost : IDisposable
     public AppSettings Settings { get; private set; }
     public UsageCollector Collector { get; }
     public ReportReader Reports { get; }
+    public ResetHistory Resets { get; }
 
     /// <summary>New data, a settings change, or the minute tick (countdowns and pace move with time).</summary>
     public event Action? Changed;
@@ -50,6 +51,7 @@ internal sealed class AppHost : IDisposable
         Collector.LoadFromHistory();
         _observations.Observe(Collector.Latest.Values);
         Reports = new(Collector.Tokens);
+        Resets = new(Collector.Store);
         Collector.Updated += (_, _) => Application.Current?.Dispatcher.BeginInvoke(OnCollected); // null once the app has closed
     }
 
@@ -96,7 +98,7 @@ internal sealed class AppHost : IDisposable
     }
 
     // Runs independently of account refreshes and never raises an account collection event.
-    private async void RefreshNews()
+    internal async void RefreshNews(bool manual = false)
     {
         if (ReadOnly) return;
         var now = DateTimeOffset.UtcNow;
@@ -107,7 +109,7 @@ internal sealed class AppHost : IDisposable
         using var request = _refreshNews = new CancellationTokenSource();
         try
         {
-            var next = await Task.Run(() => _public.RefreshAsync(options, now, request.Token));
+            var next = await Task.Run(() => _public.RefreshAsync(options, now, request.Token, manual));
             var restored = false;
             if (next.Signal is { } signal && !request.IsCancellationRequested)
             {
@@ -121,16 +123,17 @@ internal sealed class AppHost : IDisposable
                     restored = true;
                 }
             }
-            if (request.IsCancellationRequested || (!restored && _news.Signal == next.Signal && _news.Items.SequenceEqual(next.Items))) return;
+            if (request.IsCancellationRequested || (!restored && _news.Signal == next.Signal && _news.Items.SequenceEqual(next.Items)
+                && _news.Posts.SequenceEqual(next.Posts) && _news.Checks.SequenceEqual(next.Checks))) return;
             _news = next;
-            if (_main?.CurrentPage is LimitsPage or BurnPage) _main.CurrentPage.Refresh();
+            if (_main?.CurrentPage is LimitsPage or BurnPage or ResetsPage or NewsPage) _main.CurrentPage.Refresh();
         }
         catch (OperationCanceledException) { }
         catch (Microsoft.Data.Sqlite.SqliteException)
         {
             // A busy history store cannot confirm whether the announcement still applies.
             _news = _news with { Signal = null };
-            if (_main?.CurrentPage is LimitsPage or BurnPage) _main.CurrentPage.Refresh();
+            if (_main?.CurrentPage is LimitsPage or BurnPage or ResetsPage or NewsPage) _main.CurrentPage.Refresh();
         }
         finally { if (_refreshNews == request) _refreshNews = null; }
     }

@@ -40,6 +40,16 @@ public sealed record ResetSignal(Tracker Source, string Post, DateTimeOffset Pos
         catch (JsonException) { return default; }
     }
 
+    public static bool HasFreshResponse(byte[]? forecast, byte[]? status, DateTimeOffset now)
+    {
+        try
+        {
+            return Date(Parse(forecast), "updated_at") is { } a && Fresh(a, now)
+                || Date(Field(Parse(status), "meta"), "generated_at") is { } b && Fresh(b, now);
+        }
+        catch (InvalidOperationException) { return false; }
+    }
+
     public static ResetSignal? Resolve(byte[]? forecast, byte[]? status, DateTimeOffset now)
     {
         // JsonDocument defers unescaping strings until property access.

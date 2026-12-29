@@ -3,7 +3,8 @@ using System.Text.Json;
 
 namespace AvaCodeStats.Core.News;
 
-public readonly record struct NewsOptions(bool Forecast, bool Codex, bool Claude, bool Grok)
+public readonly record struct NewsOptions(bool Forecast, bool Codex, bool Claude, bool Grok,
+    bool CodexPosts = false, bool AntigravityPosts = false)
 {
     public static NewsOptions From(AppSettings settings, DateTimeOffset now, string? profile = null)
     {
@@ -12,22 +13,41 @@ public readonly record struct NewsOptions(bool Forecast, bool Codex, bool Claude
             && (profile == null || settings.InProfile(profile, provider, s.Account)));
         return new(settings.ResetForecasts && settings.CodexLiveUsage && Enabled("codex"),
             settings.LabNews && Enabled("codex"), settings.LabNews && Enabled("claude-code"),
-            settings.LabNews && Enabled("grok-bot"));
+            settings.LabNews && Enabled("grok-bot"), settings.ResetAnnouncements && Enabled("codex"),
+            settings.ResetAnnouncements && Enabled("antigravity"));
     }
 
     public bool Includes(string provider) => provider switch
     {
         "codex" => Codex, "claude-code" => Claude, "grok-bot" => Grok, _ => false,
     };
+
+    public bool IncludesPosts(string provider) => provider switch
+    {
+        "codex" => CodexPosts, "antigravity" => AntigravityPosts, _ => false,
+    };
+
+    public bool IncludesFeed(string key) => key switch
+    {
+        "forecast" => Forecast, "codex-posts" => CodexPosts, "antigravity-posts" => AntigravityPosts,
+        _ => Includes(key),
+    };
 }
 
+public sealed record FeedCheck(string Key, DateTimeOffset Attempt, DateTimeOffset? Success);
 public sealed record Bulletin(LabUpdate Update, bool IsNew);
 public sealed record NewsView(ResetSignal? Signal, IReadOnlyList<Bulletin> Items)
 {
     public static readonly NewsView Empty = new(null, []);
+    public IReadOnlyList<ResetPost> Posts { get; init; } = [];
+    public IReadOnlyList<FeedCheck> Checks { get; init; } = [];
     public NewsView Filter(NewsOptions options, DateTimeOffset now) => new(
         options.Forecast && Signal?.Active(now) == true ? Signal : null,
-        Items.Where(x => options.Includes(x.Update.Provider) && x.Update.Visible(now)).ToList());
+        Items.Where(x => options.Includes(x.Update.Provider) && x.Update.Visible(now)).ToList())
+    {
+        Posts = Posts.Where(x => options.IncludesPosts(x.Provider) && x.Visible(now)).ToArray(),
+        Checks = Checks.Where(c => options.IncludesFeed(c.Key) && c.Attempt <= now).ToArray(),
+    };
 }
 
 /// <summary>Dashboard only. Own HTTP client and cache, no reference to quota storage or provider connections.</summary>
@@ -43,9 +63,14 @@ public sealed class PublicNews(string path, Func<string, CancellationToken, Task
     private Cache? _cache;
     private readonly HashSet<string> _highlight = [];
     private static readonly string[] Providers = ["codex", "claude-code", "grok-bot"];
+    private static readonly Dictionary<string, string> PostFeeds = new()
+    {
+        ["codex"] = ResetPost.CodexFeed, ["antigravity"] = ResetPost.AntigravityFeed,
+    };
     private sealed class Cache
     {
         public ResetSignal? Signal { get; set; }
+        public List<ResetPost> Posts { get; set; } = [];
         public List<LabUpdate> Releases { get; set; } = [];
         public Dictionary<string, DateTimeOffset> Checked { get; set; } = [];
         public Dictionary<string, DateTimeOffset> Seen { get; set; } = [];
@@ -59,7 +84,8 @@ public sealed class PublicNews(string path, Func<string, CancellationToken, Task
             if (new FileInfo(path) is { Exists: true, Length: <= 262144 })
             {
                 var cache = JsonSerializer.Deserialize<Cache>(File.ReadAllBytes(path));
-                if (cache is { Releases: not null, Checked: not null, Seen: not null, Highlighted: not null }
+                if (cache is { Releases: not null, Posts: not null, Checked: not null, Seen: not null, Highlighted: not null }
+                    && cache.Posts.Count <= 200 && cache.Posts.All(x => x != null)
                     && cache.Releases.All(x => x is { Url: not null, Title: not null, Detail: not null })) return cache;
             }
         }
@@ -82,7 +108,7 @@ public sealed class PublicNews(string path, Func<string, CancellationToken, Task
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 
-    public async Task<NewsView> RefreshAsync(NewsOptions options, DateTimeOffset now, CancellationToken token)
+    public async Task<NewsView> RefreshAsync(NewsOptions options, DateTimeOffset now, CancellationToken token, bool manual = false)
     {
         await _gate.WaitAsync(token).ConfigureAwait(false);
         try
@@ -91,12 +117,14 @@ public sealed class PublicNews(string path, Func<string, CancellationToken, Task
             var cache = _cache ??= Load();
             bool Due(Dictionary<string, DateTimeOffset> times, string key, int minutes) =>
                 !times.TryGetValue(key, out var last) || last > now || (now - last).TotalMinutes >= minutes;
-            var check = options.Forecast && Due(_attempt, "forecast", 15);
-            var providers = Providers.Where(p => options.Includes(p) && Due(cache.Checked, p, 360)
-                && Due(_attempt, p, 15)).ToList();
-            if (check || providers.Count > 0)
+            bool ShouldRead(string key, int cadence) => options.IncludesFeed(key) &&
+                Due(_attempt, key, manual ? 1 : 15) && (manual || Due(cache.Checked, key, cadence));
+            var check = options.Forecast && Due(_attempt, "forecast", manual ? 1 : 15);
+            var providers = Providers.Where(p => ShouldRead(p, 360)).ToList();
+            var posts = PostFeeds.Where(pair => ShouldRead(pair.Key + "-posts", 15)).ToList();
+            if (check || providers.Count > 0 || posts.Count > 0)
             {
-                var requests = new List<string>();
+                var requests = posts.Select(p => p.Value).ToList();
                 if (check) requests.AddRange([ResetSignal.ForecastUrl, ResetSignal.StatusUrl]);
                 if (providers.Contains("codex")) requests.Add(ReleaseFeed.OpenAi);
                 if (providers.Contains("claude-code")) requests.Add(ReleaseFeed.Claude);
@@ -113,7 +141,20 @@ public sealed class PublicNews(string path, Func<string, CancellationToken, Task
                     // Keep a still-fresh signal through an outage, never through a withdrawal.
                     if (a != null || b != null || cache.Signal?.Active(now) != true)
                         cache.Signal = ResetSignal.Resolve(a, b, now);
+                    if (ResetSignal.HasFreshResponse(a, b, now)) cache.Checked["forecast"] = now;
                 }
+                cache.Posts.RemoveAll(post => !post.Visible(now));
+                foreach (var (provider, url) in posts)
+                {
+                    var key = provider + "-posts";
+                    _attempt[key] = now;
+                    if (ResetPost.Parse(provider, Reply(url), now) is not { } parsed) continue;
+                    cache.Checked[key] = now;
+                    var updated = parsed.Select(x => x.Id).ToHashSet();
+                    cache.Posts.RemoveAll(post => post.Provider == provider && updated.Contains(post.Id));
+                    cache.Posts.AddRange(parsed);
+                }
+                cache.Posts = cache.Posts.OrderByDescending(p => p.Posted).Take(200).ToList();
                 foreach (var p in providers)
                 {
                     _attempt[p] = now;
@@ -147,7 +188,18 @@ public sealed class PublicNews(string path, Func<string, CancellationToken, Task
                 .Where(x => options.Includes(x.Provider) && x.Visible(now))
                 .OrderByDescending(x => x.Kind == NewsKind.Boost).ThenByDescending(x => x.Published)
                 .Select(x => new Bulletin(x, (now - x.Published).TotalHours < 48 && x.Ids.Any(_highlight.Contains))).Take(8).ToList();
-            return new(options.Forecast && cache.Signal?.Active(now) == true ? cache.Signal : null, news);
+            var checks = new List<FeedCheck>();
+            foreach (var key in cache.Checked.Keys.Union(_attempt.Keys).Where(options.IncludesFeed).Order())
+            {
+                DateTimeOffset? success = cache.Checked.TryGetValue(key, out var last) && last <= now ? last : null;
+                var attempt = _attempt.TryGetValue(key, out var tried) ? tried : success;
+                if (attempt <= now) checks.Add(new(key, attempt.Value, success));
+            }
+            return new NewsView(cache.Signal, news)
+            {
+                Posts = cache.Posts.OrderByDescending(p => p.Posted).DistinctBy(p => (p.Provider, p.Id)).ToArray(),
+                Checks = checks,
+            }.Filter(options, now);
         }
         finally { _gate.Release(); }
     }

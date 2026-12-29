@@ -117,6 +117,7 @@ public sealed class AppSettings
     public bool CodexLiveUsage { get; set; } = true;
 
     public bool ResetForecasts { get; set; }
+    public bool ResetAnnouncements { get; set; }
     public bool LabNews { get; set; }
     public DateTimeOffset? NewsSnoozedUntil { get; set; }
 
