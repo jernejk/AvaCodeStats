@@ -1,0 +1,111 @@
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+
+namespace AvaCodeStats.MotionLab;
+
+internal static class Checks
+{
+    static void Require(bool ok, string message)
+    {
+        if (ok) return;
+        Console.Error.WriteLine(message);
+        throw new InvalidOperationException();
+    }
+
+    static void ValidateKeys(Scene scene, Layer layer)
+    {
+        float last = -1;
+        foreach (var (progress, p) in scene.Keys(layer))
+        {
+            Require(last < 0 ? progress == 0 : progress > last, $"Invalid timing in {scene.Id}");
+            last = progress;
+            Require(float.IsFinite(p.X) && float.IsFinite(p.Y) && float.IsFinite(p.Degrees) &&
+                    float.IsFinite(p.Scale) && p.Scale >= 0 && p.Alpha is >= 0 and <= 1,
+                    $"Invalid pose in {scene.Id} at {progress}");
+        }
+        Require(last == 1, $"Missing end key in {scene.Id}");
+        foreach (var child in layer.Children) ValidateKeys(scene, child);
+    }
+
+    static byte[] Pixels(Board board)
+    {
+        var image = board.Snapshot();
+        int stride = image.PixelWidth * 4;
+        byte[] bytes = new byte[stride * image.PixelHeight];
+        image.CopyPixels(bytes, stride, 0);
+        return bytes;
+    }
+
+    public static async Task RunAsync()
+    {
+        var elapsed = Stopwatch.StartNew();
+        Console.WriteLine($"Experimental, synthetic only. Runtime {Environment.Version}.");
+        var window = new Window { Width = Scene.Width, Height = Scene.Height, ShowInTaskbar = false };
+        try
+        {
+            // An unshown HWND exercises real desktop interop without displaying a surface.
+            var hwnd = new WindowInteropHelper(window).EnsureHandle();
+            await using var native = new CompositionRenderer();
+            native.Attach(hwnd);
+            native.SetDpi(1);
+            foreach (string id in Fixtures.Names)
+            {
+                var scene = Fixtures.Create(id);
+                Require(scene.Id == id && scene.Seconds is > 0 and <= 6, id);
+                var still = scene.Still();
+                Require(still.Layers.Length == 0 && still.Title == scene.Title && still.Detail == scene.Detail, id);
+                foreach (var layer in scene.Layers) ValidateKeys(scene, layer);
+                var board = new Board(scene);
+                WpfRenderer.Draw(board.Art, scene, .05f);
+                var start = Pixels(board);
+                WpfRenderer.Draw(board.Art, scene, 1.2f);
+                bool changed = !start.AsSpan().SequenceEqual(Pixels(board));
+                Require(changed == (id != "still"), $"Unexpected frame change for {id}");
+                WpfRenderer.Draw(board.Art, scene, .05f);
+                Require(start.AsSpan().SequenceEqual(Pixels(board)), $"Non-repeatable frame for {id}");
+                WpfRenderer.Draw(board.Art, scene);
+                Require(board.Art.Children.Count == scene.Layers.Length, id);
+                board.Art.Children.Clear();
+                await native.DrawAsync(scene).WaitAsync(TimeSpan.FromSeconds(3));
+                Require(native.LayerCount == scene.Layers.Length, $"Native layer count for {id}");
+                Require(!window.IsVisible && elapsed.Elapsed < TimeSpan.FromSeconds(15), id);
+                Console.WriteLine($"PASS {id,-8} WPF frame checks and native commit, {scene.Layers.Length} top-level layers");
+            }
+        }
+        finally { window.Close(); }
+        Console.WriteLine($"PASS hidden session disposed. {elapsed.Elapsed.TotalMilliseconds:F0} ms elapsed.");
+    }
+
+    // A self-contained image for inspecting the WPF fixtures in headless environments.
+    public static Task SheetAsync()
+    {
+        var sheet = new DrawingVisual();
+        using (var dc = sheet.RenderOpen())
+        {
+            int i = 0;
+            foreach (string id in Fixtures.Names)
+            {
+                var scene = Fixtures.Create(id);
+                var board = new Board(scene);
+                WpfRenderer.Draw(board.Art, scene, id switch
+                {
+                    "reset" => 1.7f, "refresh" => .65f, "orbit" => 1.35f, _ => 2.15f
+                });
+                dc.DrawImage(board.Snapshot(), new Rect(i % 2 * 630, i / 2 * 364, 630, 364));
+                i++;
+            }
+        }
+        var target = new RenderTargetBitmap(1260, 1456, 96, 96, PixelFormats.Pbgra32);
+        target.Render(sheet);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(target));
+        using var bytes = new MemoryStream();
+        encoder.Save(bytes);
+        Console.WriteLine("data:image/png;base64," + Convert.ToBase64String(bytes.ToArray()));
+        return Task.CompletedTask;
+    }
+}
