@@ -216,6 +216,67 @@ internal static class Program
                 Console.WriteLine($"{page.Title} {label} ms={Ms(start):F1} gap={gap:F1} alloc_MiB={MiB(GC.GetTotalAllocatedBytes()-bytes):F1}");
             }
         }
+        await VerifySwitching(window, host);
         window.Close();
+    }
+
+    private static async Task VerifySwitching(Window window, AppHost host)
+    {
+        var page = new AnalyticsPage(host, AnalyticsPage.TokensMode);
+        window.Content = page;
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        var ranges = ((Panel)page.Range30.Parent).Children.OfType<RadioButton>();
+        void Select(string name) => ranges.Single(r => (string)r.Tag == name).IsChecked = true;
+        double? Total() => page.Chart.Model?.Series.Single().Y.Sum();
+
+        Select("90d");
+        await Task.Delay(25);
+        Select("7d");
+        await WaitForChart(page.Chart, null);
+        var total = Total();
+        if (total is not > 0) throw new InvalidDataException("Missing report");
+        var previous = page.Chart.Model;
+        host.Settings.ActiveProfile = Profiles.Work;
+        page.Refresh();
+        await WaitForChart(page.Chart, previous);
+        if (Total() != total / 2) throw new InvalidDataException("Wrong profile");
+        previous = page.Chart.Model;
+        host.Settings.ActiveProfile = Profiles.Unified;
+        page.Refresh();
+        await WaitForChart(page.Chart, previous);
+        if (Total() != total) throw new InvalidDataException("Wrong cached report");
+        previous = page.Chart.Model;
+        host.Collector.Tokens.Upsert([new TokenEvent("codex:sample0", "new", DateTimeOffset.UtcNow,
+            "session", "gpt-6-astra", 1, 0, 0, 0, 0)]);
+        page.Refresh();
+        await WaitForChart(page.Chart, previous);
+        if (Total() != total + 1) throw new InvalidDataException("Stale report");
+
+        foreach (var pace in new[] { false, true })
+        {
+            var overview = new BurnPage(host, pace);
+            window.Content = overview;
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            overview.SetRange("90d");
+            await Task.Delay(25);
+            overview.SetRange("30d");
+            overview.SetRange("7d");
+            await WaitForChart(overview.OvChart, null);
+            var model = overview.OvChart.Model!;
+            if (model.Series.Count != 12 || model.XMax - model.XMin is < 5 or > 8)
+                throw new InvalidDataException("Superseded range");
+        }
+        Console.WriteLine("Rapid switches, profile isolation and token revision passed");
+
+        static async Task WaitForChart(ChartView chart, ChartModel? previous)
+        {
+            var stamp = Stopwatch.GetTimestamp();
+            while (chart.Model == previous)
+            {
+                if (Ms(stamp) > 10000) throw new TimeoutException("Chart");
+                await Task.Delay(1);
+            }
+            chart.UpdateLayout();
+        }
     }
 }

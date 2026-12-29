@@ -18,12 +18,15 @@ public partial class AnalyticsPage : UserControl, IPage
     private readonly string _mode;
     private string _range = "30d";
     private Request? _request;
+    private CancellationTokenSource? _loading;
+    private readonly Dictionary<Request, TokenReport> _reports = [];
     private TokenReport? _report;
     private TimeSpan _bucket;
     private Palette? _palette;
 
     /// <summary>What the page last read. The same again would read the same events.</summary>
-    private sealed record Request(DateTimeOffset From, string Sources, List<ModelPrice> Pricing, long Revision);
+    private sealed record Request(DateTimeOffset From, DateTimeOffset To, TimeSpan Bucket, TimeZoneInfo Zone,
+        string Sources, List<ModelPrice> Pricing, long Revision);
 
     internal AnalyticsPage(AppHost host, string mode)
     {
@@ -31,6 +34,12 @@ public partial class AnalyticsPage : UserControl, IPage
         _mode = mode;
         InitializeComponent();
         Range30.IsChecked = true;
+        Unloaded += (_, _) =>
+        {
+            if (_loading is null) return;
+            _loading.Cancel();
+            _request = null;
+        };
         Intro.Text = IsCost
             ? "Claude Code, Codex, GitHub Copilot and Antigravity, read from their logs on this PC.\nCost is an API list-price estimate of the same usage."
             : "Claude Code, Codex, GitHub Copilot and Antigravity, read from their logs on this PC.";
@@ -60,6 +69,7 @@ public partial class AnalyticsPage : UserControl, IPage
     public async void Refresh()
     {
         Request? request = null;
+        CancellationTokenSource? loading = null;
         try
         {
             if (_palette != ThemeService.Current) Render(); // a new theme only needs what is already here drawn again
@@ -67,25 +77,50 @@ public partial class AnalyticsPage : UserControl, IPage
             var nothing = _host.NothingStarred(settings.ActiveProfile);
             Empty.Text = nothing;
             foreach (UIElement part in Parts.Children) part.Visibility = (part == Empty) == (nothing is not null) ? Visibility.Visible : Visibility.Collapsed;
-            if (nothing is not null) return;
+            if (nothing is not null)
+            {
+                _loading?.Cancel();
+                _request = null;
+                return;
+            }
             var tokens = _host.Collector.Tokens;
             var sources = settings.ActiveSources();
             var (from, to, bucket) = Window(_range);
-            request = new Request(from, string.Join(' ', sources.Order()), settings.Pricing, tokens.Revision);
+            var sourceKey = System.Text.Json.JsonSerializer.Serialize(sources.Order(StringComparer.Ordinal));
+            request = new Request(from, to, bucket, TimeZoneInfo.Local, sourceKey, settings.Pricing, tokens.Revision);
             if (request == _request) return;
+            _loading?.Cancel();
+            if (_request?.Revision != request.Revision || _request?.Pricing != request.Pricing) _reports.Clear();
             _request = request;
-            var prices = new PriceTable(settings.Pricing);
-            var report = await Task.Run(() =>
-                TokenReport.Build(tokens.GetEvents(from, to, sources), prices, from, to, bucket, TimeZoneInfo.Local));
-            if (request != _request) return;
+            if (!_reports.TryGetValue(request, out var report))
+            {
+                _loading = loading = new CancellationTokenSource();
+                var ct = loading.Token;
+                var prices = new PriceTable(settings.Pricing);
+                report = await Task.Run(() =>
+                    TokenReport.Build(tokens.ReadEvents(from, to, sources, ct), prices, from, to, bucket, request.Zone), ct);
+                if (ct.IsCancellationRequested) return;
+                // A sliding 24-hour window never repeats. Keep only small, completed daily aggregates.
+                if (bucket == TimeSpan.FromDays(1))
+                {
+                    if (_reports.Count >= 6) _reports.Clear();
+                    _reports[request] = report;
+                }
+            }
             _report = report;
             _bucket = bucket;
             Render();
         }
+        catch (OperationCanceledException) when (loading?.IsCancellationRequested == true) { }
         catch (Exception ex)
         {
-            if (request == _request) _request = null; // read again on the next refresh
+            if (ReferenceEquals(request, _request)) _request = null; // read again on the next refresh
             CrashLog.Write(ex);
+        }
+        finally
+        {
+            if (_loading == loading) _loading = null;
+            loading?.Dispose();
         }
     }
 

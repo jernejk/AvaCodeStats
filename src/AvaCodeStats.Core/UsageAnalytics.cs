@@ -77,15 +77,20 @@ public static class UsageAnalytics
         var all = (current is null ? samples : samples.Append(current))
             .GroupBy(s => s.TimestampUtc).Select(g => g.Last())
             .OrderBy(s => s.TimestampUtc);
+        return UsedLine(all.Select(HistoryReading.From));
+    }
+
+    internal static IReadOnlyList<(DateTimeOffset At, double Fraction)> UsedLine(IEnumerable<HistoryReading> all)
+    {
         var points = new List<(DateTimeOffset, double)>();
-        UsageSnapshot? previous = null;
+        HistoryReading? previous = null;
         foreach (var s in all)
         {
-            if (previous is not null && s.IsLaterPeriodThan(previous))
+            if (previous is { } last && s.IsLaterPeriodThan(last))
             {
                 // Flat until the reset, then straight down to 0.
-                var reset = s.PeriodStartUtc < previous.TimestampUtc ? previous.TimestampUtc : s.PeriodStartUtc;
-                points.Add((reset, previous.UsedFraction));
+                var reset = s.PeriodStartUtc < last.TimestampUtc ? last.TimestampUtc : s.PeriodStartUtc;
+                points.Add((reset, last.UsedFraction));
                 points.Add((reset, 0));
             }
             points.Add((s.TimestampUtc, s.UsedFraction));
@@ -107,37 +112,42 @@ public static class UsageAnalytics
             .Where(s => s.Entitlement > 0 && s.PeriodEndUtc > s.PeriodStartUtc)
             .GroupBy(s => s.TimestampUtc).Select(g => g.Last())
             .OrderBy(s => s.TimestampUtc);
+        return PaceLine(all.Select(HistoryReading.From), nowUtc);
+    }
+
+    internal static IReadOnlyList<(DateTimeOffset At, double Delta)> PaceLine(IEnumerable<HistoryReading> all, DateTimeOffset? nowUtc)
+    {
         var points = new List<(DateTimeOffset, double)>();
-        UsageSnapshot? previous = null;
+        HistoryReading? previous = null;
         foreach (var s in all)
         {
-            if (previous is not null)
+            if (previous is { } last)
             {
-                if (s.IsLaterPeriodThan(previous))
+                if (s.IsLaterPeriodThan(last))
                 {
-                    var reset = s.PeriodStartUtc < previous.TimestampUtc ? previous.TimestampUtc : s.PeriodStartUtc;
-                    var end = previous.PeriodEndUtc < reset ? previous.PeriodEndUtc : reset;
-                    points.Add((end, Delta(previous, end)));
+                    var reset = s.PeriodStartUtc < last.TimestampUtc ? last.TimestampUtc : s.PeriodStartUtc;
+                    var end = last.PeriodEndUtc < reset ? last.PeriodEndUtc : reset;
+                    points.Add((end, Delta(last, end)));
                     points.Add((reset, -Elapsed(s, reset)));
                 }
                 else
                 {
-                    points.Add((s.TimestampUtc, Delta(previous, s.TimestampUtc)));
+                    points.Add((s.TimestampUtc, Delta(last, s.TimestampUtc)));
                 }
             }
             points.Add((s.TimestampUtc, Delta(s, s.TimestampUtc)));
             previous = s;
         }
-        if (previous is not null && nowUtc is { } now && now > previous.TimestampUtc)
+        if (previous is { } final && nowUtc is { } now && now > final.TimestampUtc)
         {
-            var until = now < previous.PeriodEndUtc ? now : previous.PeriodEndUtc;
-            points.Add((until, Delta(previous, until)));
+            var until = now < final.PeriodEndUtc ? now : final.PeriodEndUtc;
+            points.Add((until, Delta(final, until)));
         }
         return points;
 
-        static double Elapsed(UsageSnapshot s, DateTimeOffset at) =>
+        static double Elapsed(HistoryReading s, DateTimeOffset at) =>
             Math.Clamp((at - s.PeriodStartUtc) / (s.PeriodEndUtc - s.PeriodStartUtc), 0, 1);
-        static double Delta(UsageSnapshot s, DateTimeOffset at) => Math.Clamp(s.UsedFraction, 0, 1) - Elapsed(s, at);
+        static double Delta(HistoryReading s, DateTimeOffset at) => Math.Clamp(s.UsedFraction, 0, 1) - Elapsed(s, at);
     }
 
     /// <summary>Time-weighted average of a line between two times, over the part of it the line covers; null when it covers none.</summary>
@@ -165,24 +175,28 @@ public static class UsageAnalytics
     /// resets (so it can pass 1). The baseline is the last reading at or before the start; without one, a period
     /// that starts inside the window counts from 0, and otherwise counting starts at the first reading.
     /// </summary>
-    public static double BurnedFraction(IEnumerable<UsageSnapshot> samples, DateTimeOffset fromUtc, DateTimeOffset toUtc)
+    public static double BurnedFraction(IEnumerable<UsageSnapshot> samples, DateTimeOffset fromUtc, DateTimeOffset toUtc) =>
+        BurnedInOrder(samples.OrderBy(s => s.TimestampUtc).Select(HistoryReading.From), fromUtc, toUtc);
+
+    internal static double BurnedInOrder(IEnumerable<HistoryReading> ordered, DateTimeOffset fromUtc, DateTimeOffset toUtc)
     {
-        var ordered = samples.OrderBy(s => s.TimestampUtc).ToList();
-        var previous = ordered.LastOrDefault(s => s.TimestampUtc <= fromUtc);
+        HistoryReading? previous = null;
         double total = 0;
-        foreach (var s in ordered.Where(s => s.TimestampUtc > fromUtc && s.TimestampUtc <= toUtc))
+        foreach (var s in ordered)
         {
-            if (previous is null)
+            if (s.TimestampUtc > toUtc) break;
+            if (s.TimestampUtc <= fromUtc) { previous = s; continue; }
+            if (previous is not { } last)
             {
                 if (s.PeriodStartUtc >= fromUtc) total += s.UsedFraction;
             }
-            else if (s.IsLaterPeriodThan(previous))
+            else if (s.IsLaterPeriodThan(last))
             {
                 total += s.UsedFraction; // reset in between: counts from 0
             }
             else
             {
-                total += Math.Max(0, s.UsedFraction - previous.UsedFraction);
+                total += Math.Max(0, s.UsedFraction - last.UsedFraction);
             }
             previous = s;
         }

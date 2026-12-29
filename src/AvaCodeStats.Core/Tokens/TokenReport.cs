@@ -26,7 +26,7 @@ public sealed class TokenReport
     public required IReadOnlyList<string> UnpricedModels { get; init; }
 
     /// <param name="bucket">Bucket width; buckets are aligned to local midnight/hour.</param>
-    public static TokenReport Build(IReadOnlyList<TokenEvent> events, PriceTable prices,
+    public static TokenReport Build(IEnumerable<TokenEvent> events, PriceTable prices,
         DateTimeOffset fromUtc, DateTimeOffset toUtc, TimeSpan bucket, TimeZoneInfo zone)
     {
         var totals = new Sum();

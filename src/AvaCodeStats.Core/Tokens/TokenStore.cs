@@ -138,9 +138,14 @@ public sealed class TokenStore
     }
 
     /// <param name="sources">Only these sources ("provider:account"); null = all.</param>
-    public IReadOnlyList<TokenEvent> GetEvents(DateTimeOffset fromUtc, DateTimeOffset toUtc, IReadOnlySet<string>? sources = null)
+    public IReadOnlyList<TokenEvent> GetEvents(DateTimeOffset fromUtc, DateTimeOffset toUtc, IReadOnlySet<string>? sources = null) =>
+        ReadEvents(fromUtc, toUtc, sources).ToList();
+
+    /// <summary>Stream events directly into a report without retaining a second copy of the entire range.</summary>
+    public IEnumerable<TokenEvent> ReadEvents(DateTimeOffset fromUtc, DateTimeOffset toUtc, IReadOnlySet<string>? sources, CancellationToken ct = default)
     {
-        if (sources is { Count: 0 }) return [];
+        ct.ThrowIfCancellationRequested();
+        if (sources is { Count: 0 }) yield break;
         using var c = OpenForRange();
         using var cmd = c.CreateCommand();
         var filter = "";
@@ -156,14 +161,13 @@ public sealed class TokenStore
         cmd.CommandText = $"SELECT * FROM token_events WHERE ts_utc >= $from AND ts_utc < $to{filter} ORDER BY ts_utc;";
         cmd.Parameters.AddWithValue("$from", Iso(fromUtc));
         cmd.Parameters.AddWithValue("$to", Iso(toUtc));
-        var list = new List<TokenEvent>();
         using var r = cmd.ExecuteReader();
         while (r.Read())
         {
-            list.Add(new TokenEvent(r.GetString(0), r.GetString(1), ParseIso(r.GetString(2)), r.GetString(3), r.GetString(4),
-                r.GetInt64(5), r.GetInt64(6), r.GetInt64(7), r.GetInt64(8), r.GetInt64(9), r.GetString(10)));
+            ct.ThrowIfCancellationRequested();
+            yield return new TokenEvent(r.GetString(0), r.GetString(1), ParseIso(r.GetString(2)), r.GetString(3), r.GetString(4),
+                r.GetInt64(5), r.GetInt64(6), r.GetInt64(7), r.GetInt64(8), r.GetInt64(9), r.GetString(10));
         }
-        return list;
     }
 
     public string? GetValue(string key)

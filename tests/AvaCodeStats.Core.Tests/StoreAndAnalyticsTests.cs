@@ -150,6 +150,66 @@ public sealed class StoreAndAnalyticsTests : IDisposable
         Assert.Null(UsageAnalytics.TimeAverage(line, t0.AddHours(30), t0.AddHours(40)));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Overview_matches_full_history_with_duplicate_live_and_out_of_order_readings(bool pace)
+    {
+        var store = new UsageStore(_db);
+        var history = new UsageHistory(store);
+        var from = Start.AddHours(10);
+        var to = End.AddHours(6);
+        UsageSnapshot[] readings =
+        [
+            At(10, 100), At(9, 50), At(12, 120), At(12, 130),
+            At(13, 150) with { PeriodStartUtc = Start.AddSeconds(2) },
+            At(13, 180) with { Entitlement = 0 },
+            At(23, 200), At(40, 250), At(1, 10, End, End.AddMonths(1)),
+            At(7, 90, End, End.AddMonths(1)),
+        ];
+        foreach (var s in readings) Assert.True(store.Add(s));
+        foreach (var current in new[] { At(12, 145), At(15, 190), At(8, 60), At(4, 30, End, End.AddMonths(1)) })
+        {
+            var stored = store.GetSamples(current.Key, from.AddHours(-2), to.AddMinutes(1));
+            var line = history.Overview(current, from, to, pace);
+            if (pace)
+            {
+                var reference = UsageAnalytics.PaceOverTime(stored, current, to);
+                Assert.Equal(reference, line.Points);
+                Assert.Equal(UsageAnalytics.TimeAverage(reference, from, to), line.Average);
+            }
+            else
+            {
+                Assert.Equal(UsageAnalytics.UsedOverTime(stored.Where(s => s.TimestampUtc >= from),
+                    current.TimestampUtc >= from ? current : null), line.Points);
+                var distinct = stored.Append(current).DistinctBy(s => s.TimestampUtc);
+                Assert.Equal(UsageAnalytics.BurnedFraction(distinct, from, to.AddMinutes(1)), line.Burned);
+            }
+        }
+    }
+
+    [Fact]
+    public void Narrower_windows_reapply_bounds_and_new_inserts_invalidate_cached_readings()
+    {
+        var store = new UsageStore(_db);
+        var history = new UsageHistory(store);
+        var current = At(30, 300);
+        store.Add(At(5, 10));
+        store.Add(At(24, 150));
+        store.Add(At(26, 200));
+        store.Add(At(40, 350));
+        history.Overview(current, Start, End, false);
+        var from = Start.AddHours(25);
+        var to = Start.AddHours(32);
+        var line = history.Overview(current, from, to, false);
+        Assert.Equal([0.2, 0.3], line.Points.Select(x => x.Value));
+        Assert.Equal(0.15, line.Burned, 6);
+        new UsageStore(_db).Add(At(27, 250));
+        line = history.Overview(current, from, to, false);
+        Assert.Equal([0.2, 0.25, 0.3], line.Points.Select(x => x.Value));
+        Assert.Throws<OperationCanceledException>(() => history.Overview(current, from, to, false, new CancellationToken(true)));
+    }
+
     [Fact]
     public void Token_events_filter_by_source_in_sql()
     {
@@ -162,6 +222,29 @@ public sealed class StoreAndAnalyticsTests : IDisposable
         Assert.Equal(5, subset[0].Output);
         Assert.Empty(tokens.GetEvents(Start, End, new HashSet<string>()));
         Assert.Equal(4, tokens.GetEvents(Start, End).Count);
+    }
+
+    [Fact]
+    public void Token_reports_can_stop_mid_read_and_reopen_the_correct_sources_and_window()
+    {
+        var tokens = new TokenStore(_db);
+        TokenEvent E(string source, int i) => new(source, $"e{i}", Start.AddHours(i), "s", "gpt-6-astra", i, 0, 0, 0, 0);
+        tokens.Upsert([E("a:1", 1), E("b:1", 2), E("c:1", 3), E("a:1", 4)]);
+        using var cancel = new CancellationTokenSource();
+        using (var it = tokens.ReadEvents(Start, End, null, cancel.Token).GetEnumerator())
+        {
+            Assert.True(it.MoveNext());
+            cancel.Cancel();
+            Assert.Throws<OperationCanceledException>(() => it.MoveNext());
+        }
+
+        var from = Start.AddHours(1);
+        var to = Start.AddHours(4);
+        var events = tokens.ReadEvents(from, to, new HashSet<string> { "a:1", "c:1" });
+        var report = TokenReport.Build(events, new PriceTable(), from, to, TimeSpan.FromDays(1), TimeZoneInfo.Utc);
+        Assert.Equal(4, report.Totals.Input);
+        Assert.Equal(2, report.Sessions);
+        Assert.Equal(2, report.ByProvider.Count);
     }
 
     [Fact]

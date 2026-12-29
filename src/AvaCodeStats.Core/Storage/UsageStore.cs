@@ -116,6 +116,43 @@ public sealed class UsageStore
         return Read(cmd).ToList();
     }
 
+    // The samples table is append-only. One indexed lookup also notices inserts from other connections.
+    internal long LastSampleId()
+    {
+        using var c = Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT IFNULL(MAX(id), 0) FROM samples;";
+        return (long)cmd.ExecuteScalar()!;
+    }
+
+    internal HistoryReading[] ReadHistory(SubscriptionKey key, DateTimeOffset from, DateTimeOffset to, CancellationToken ct)
+    {
+        using var c = Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = """
+            SELECT ts_utc, used, entitlement, period_start_utc, period_end_utc
+            FROM samples WHERE provider = $p AND account = $a AND metric = $m AND ts_utc >= $from AND ts_utc < $to
+            ORDER BY ts_utc, id;
+            """;
+        AddKey(cmd, key);
+        cmd.Parameters.AddWithValue("$from", Iso(from));
+        cmd.Parameters.AddWithValue("$to", Iso(to));
+        var rows = new List<HistoryReading>();
+        using var reader = cmd.ExecuteReader();
+        string? previousStart = null, previousEnd = null;
+        DateTimeOffset start = default, end = default;
+        while (reader.Read())
+        {
+            if ((rows.Count & 255) == 0) ct.ThrowIfCancellationRequested();
+            var s = reader.GetString(3);
+            var e = reader.GetString(4);
+            if (s != previousStart) start = ParseIso(previousStart = s);
+            if (e != previousEnd) end = ParseIso(previousEnd = e);
+            rows.Add(new HistoryReading(ParseIso(reader.GetString(0)), reader.GetDouble(1), reader.GetDouble(2), start, end));
+        }
+        return rows.ToArray();
+    }
+
     /// <summary>All keys ever recorded, with the latest snapshot of each.</summary>
     public IReadOnlyList<UsageSnapshot> GetLatestPerKey()
     {

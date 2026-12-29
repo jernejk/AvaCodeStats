@@ -22,6 +22,7 @@ internal interface IPage
 public partial class MainWindow : Window
 {
     private readonly AppHost _host;
+    private readonly UsageHistory _history;
     private readonly Dictionary<string, IPage> _pages = [];
     private IPage? _current;
     internal IPage? CurrentPage => _current;
@@ -31,6 +32,7 @@ public partial class MainWindow : Window
     internal MainWindow(AppHost host)
     {
         _host = host;
+        _history = new UsageHistory(host.Collector.Store);
         InitializeComponent();
         FitToScreen(SystemParameters.WorkArea);
         SizeChanged += (_, _) => FitRail();
@@ -129,8 +131,8 @@ public partial class MainWindow : Window
         if (_pages.TryGetValue(name, out var page)) return page;
         return _pages[name] = name switch
         {
-            "burn" => new BurnPage(_host),
-            "pace" => new BurnPage(_host, pace: true),
+            "burn" => new BurnPage(_host, history: _history),
+            "pace" => new BurnPage(_host, pace: true, history: _history),
             "cost" => new AnalyticsPage(_host, AnalyticsPage.CostMode),
             "tokens" => new AnalyticsPage(_host, AnalyticsPage.TokensMode),
             "settings" => new SettingsPage(_host),

@@ -20,6 +20,7 @@ public partial class BurnPage : UserControl, IPage
     private const string QuotaPrefix = "quota:";
 
     private readonly AppHost _host;
+    private readonly UsageHistory _history;
     private readonly bool _pace;
     /// <summary>"all", "sub:provider:account" or "quota:provider:account:metric".</summary>
     private string _scope = AllScope;
@@ -33,17 +34,18 @@ public partial class BurnPage : UserControl, IPage
     private string _range = "30d";
     private UsageSnapshot? _quota;
     private bool _filling;
-    private int _version;
+    private CancellationTokenSource? _loading;
     /// <summary>The overview being filled in, which reads the history in the background.</summary>
     private Task _drawing = Task.CompletedTask;
 
-    internal BurnPage(AppHost host, bool pace = false)
+    internal BurnPage(AppHost host, bool pace = false, UsageHistory? history = null)
     {
         _host = host;
+        _history = history ?? new UsageHistory(host.Collector.Store);
         _pace = pace;
         InitializeComponent();
         Range30.IsChecked = true;
-        Unloaded += (_, _) => _kept = null;
+        Unloaded += (_, _) => { _kept = null; _loading?.Cancel(); };
     }
 
     public string Title => _pace ? "Pace" : "Burn";
@@ -144,7 +146,7 @@ public partial class BurnPage : UserControl, IPage
         if (Picker.SelectedItem is Scope scope) Show(scope.Id, items);
         else
         {
-            _version++;
+            _loading?.Cancel();
             Back.Visibility = Star.Visibility = Body.Visibility = Overview.Visibility = RangeHost.Visibility = Visibility.Collapsed;
             WindowFilterHost.Visibility = totalCount > 0 ? Visibility.Visible : Visibility.Collapsed;
             Empty.Visibility = Visibility.Visible;
@@ -166,7 +168,7 @@ public partial class BurnPage : UserControl, IPage
         Empty.Visibility = Visibility.Collapsed;
         if (!_pace && one is not null)
         {
-            _version++; // drop an overview still loading
+            _loading?.Cancel();
             _quota = one.Snapshot;
             Overview.Visibility = RangeHost.Visibility = WindowFilterHost.Visibility = Visibility.Collapsed;
             Plan.Visibility = Visibility.Visible;
@@ -296,24 +298,53 @@ public partial class BurnPage : UserControl, IPage
 
     private async Task DrawOverviewAsync(List<LimitItem> items, bool single)
     {
+        _loading?.Cancel();
+        using var loading = _loading = new CancellationTokenSource();
         try
         {
-            await DrawOverviewCoreAsync(items, single);
+            await DrawOverviewCoreAsync(items, single, loading.Token);
         }
+        catch (OperationCanceledException) when (loading.IsCancellationRequested) { }
         catch (Exception ex)
         {
             CrashLog.Write(ex);
         }
+        finally
+        {
+            if (_loading == loading) _loading = null;
+        }
     }
 
-    private async Task DrawOverviewCoreAsync(List<LimitItem> items, bool single)
+    private sealed record SeriesData(DateTimeOffset? First, double[] X, double[] Y, double Burned, double? Average);
+
+    private SeriesData LoadSeries(UsageSnapshot snap, DateTimeOffset from, DateTimeOffset to, CancellationToken ct)
     {
-        var version = ++_version;
+        var line = _history.Overview(snap, from, to, _pace, ct);
+        var points = line.Points;
+        var count = points.Count(p => p.At >= from);
+        double[] xs = new double[count], ys = new double[count];
+        DateTimeOffset? first = null;
+        var i = 0;
+        foreach (var (at, value) in points)
+        {
+            if (at < from) continue;
+            first ??= at;
+            xs[i] = at.LocalDateTime.ToOADate();
+            ys[i++] = value * 100;
+        }
+        return new SeriesData(first, xs, ys, line.Burned, line.Average);
+    }
+
+    private async Task DrawOverviewCoreAsync(List<LimitItem> items, bool single, CancellationToken ct)
+    {
         var (from, to, hourly, rangeLabel) = Window(_range);
-        var store = _host.Collector.Store;
-        // A little history before the range gives each quota a baseline for "burned".
-        var samples = await Task.Run(() => items.Select(i => store.GetSamples(i.Key, from.AddHours(-2), to.AddMinutes(1))).ToList());
-        if (version != _version) return;
+        var snapshots = items.Select(i => i.Snapshot).ToArray();
+        // Each query owns its connection. Bound parallelism even on a dashboard with many quotas.
+        var data = new SeriesData[snapshots.Length];
+        var options = new ParallelOptions { MaxDegreeOfParallelism = 2, CancellationToken = ct };
+        await Task.Run(() => Parallel.For(0, snapshots.Length, options,
+            i => data[i] = LoadSeries(snapshots[i], from, to, ct)), ct);
+        if (ct.IsCancellationRequested) return;
 
         var p = ThemeService.Current;
         var s = _host.Settings;
@@ -324,16 +355,10 @@ public partial class BurnPage : UserControl, IPage
         bool Ended(int i) => items[i].HasReset;
         double Ahead(int i) => Ended(i) ? 0 : Math.Clamp(items[i].Snapshot.UsedFraction, 0, 1) - items[i].Pace.ElapsedFraction;
         string AheadText(int i) => Ended(i) ? "reset" : Fmt.Signed(Ahead(i));
-        List<IReadOnlyList<(DateTimeOffset At, double Delta)>> paceLines = _pace
-            ? Enumerable.Range(0, items.Count).Select(i => UsageAnalytics.PaceOverTime(samples[i], items[i].Snapshot, nowUtc)).ToList()
-            : [];
         var order = (_pace
             ? Enumerable.Range(0, items.Count).OrderBy(Ended).ThenByDescending(Ahead)
             : Enumerable.Range(0, items.Count).OrderByDescending(i => AlertRules.Severity(items[i].Status)).ThenByDescending(i => items[i].Snapshot.UsedFraction)).ToList();
         var color = order.Select((item, n) => (item, c: p.Series[n % p.Series.Length])).ToDictionary(x => x.item, x => x.c);
-        double Burned(int i) => UsageAnalytics.BurnedFraction(
-            samples[i].Append(items[i].Snapshot).Where(x => x.TimestampUtc <= to.AddMinutes(1)).DistinctBy(x => x.TimestampUtc), from, to.AddMinutes(1));
-        var burned = Enumerable.Range(0, items.Count).Select(Burned).ToList();
         string Name(LimitItem i) => single ? i.Title : $"{i.Provider} · {i.Title}" + Privacy.Suffix(s, i.Snapshot.ProviderId, i.Snapshot.AccountId, " (") + (i.Snapshot.AccountId == "default" ? "" : ")");
 
         // Hero: how many are over pace.
@@ -356,12 +381,8 @@ public partial class BurnPage : UserControl, IPage
 
         // Chart: each quota's share used over time (a sawtooth across resets). Starts at the first reading when the
         // history is shorter than the range; with many quotas the coloured dots beside it and in the table are the legend.
-        var series = order.Select(i => (i, points: _pace
-                ? paceLines[i].Where(x => x.At >= from).Select(x => (x.At, Value: x.Delta)).ToList()
-                : UsageAnalytics.UsedOverTime(samples[i].Where(x => x.TimestampUtc >= from),
-                    items[i].Snapshot.TimestampUtc >= from ? items[i].Snapshot : null).Select(x => (x.At, Value: x.Fraction)).ToList()))
-            .Where(x => x.points.Count > 0).ToList();
-        var firstReading = series.Select(x => x.points[0].At).DefaultIfEmpty(from).Min();
+        var series = order.Where(i => data[i].First.HasValue).ToList();
+        var firstReading = data.Min(d => d.First) ?? from;
         var start = firstReading > from ? firstReading : from;
         var chartTitle = _pace ? "Over or under pace" : "Used over time";
         OvChartTitle.Text = start > from ? $"{chartTitle} · history from {start.ToLocalTime():ddd d MMM}" : chartTitle;
@@ -384,7 +405,7 @@ public partial class BurnPage : UserControl, IPage
             m.Bands.Add(new ChartBand(0, 100, tints.Over, tints.FarOver));
             m.Bands.Add(new ChartBand(0, -100, tints.Under, tints.FarUnder));
         }
-        foreach (var (i, points) in series)
+        foreach (var i in series)
         {
             // Over days, a 5-hour window swings between 0 and −100% every few hours: draw those lighter so the
             // longer quotas' trend stays readable (the 24-hour view shows them in full).
@@ -393,8 +414,7 @@ public partial class BurnPage : UserControl, IPage
             {
                 Name = Name(items[i]), InLegend = series.Count <= 4,
                 Color = faint ? Color.FromArgb(110, color[i].R, color[i].G, color[i].B) : color[i], Thickness = faint ? 1.25 : 2,
-                X = points.Select(x => x.At.LocalDateTime.ToOADate()).ToArray(),
-                Y = points.Select(x => x.Value * 100).ToArray(),
+                X = data[i].X, Y = data[i].Y,
             });
         }
         m.Lines.Add(_pace ? new ReferenceLine(0, "Even pace", p.TextSecondary) : new ReferenceLine(100, "Whole quota", p.Bad));
@@ -405,14 +425,13 @@ public partial class BurnPage : UserControl, IPage
         var runningOut = items.Where(i => i.Pace.ProjectedExhaustionUtc is not null).OrderBy(i => i.Pace.ProjectedExhaustionUtc).ToList();
         var lowest = items.MinBy(i => i.LeftFraction)!;
         var soonest = items.OrderBy(i => i.HasReset).ThenBy(i => i.Snapshot.PeriodEndUtc).First();
-        var most = Enumerable.Range(0, items.Count).MaxBy(i => burned[i]);
-        List<double?> average = _pace ? Enumerable.Range(0, items.Count).Select(i => UsageAnalytics.TimeAverage(paceLines[i], from, to)).ToList() : [];
+        var most = Enumerable.Range(0, items.Count).MaxBy(i => data[i].Burned);
         if (_pace)
         {
             var current = order.Where(i => !Ended(i)).DefaultIfEmpty(order[0]).ToList();
             var ahead = current[0];
             var behind = current[^1];
-            var known = average.Where(a => a is not null).Select(a => a!.Value).ToList();
+            var known = data.Select(d => d.Average).OfType<double>().ToList();
             InPlace.SetItems(OvKpis, new[]
             {
                 new Kpi("Over pace", $"{over}", $"of {Fmt.Count(items.Count, "quota")}", over > 0 ? worst.StatusBrush : ThemeService.Brush(p.Good)),
@@ -431,7 +450,7 @@ public partial class BurnPage : UserControl, IPage
             new Kpi("Lowest left", lowest.LeftPercent, Short(lowest), lowest.StatusBrush),
             soonest.HasReset ? new Kpi("Soonest reset", "–", "all have reset; waiting for new readings", text)
                 : new Kpi("Soonest reset", Fmt.Countdown(soonest.Snapshot.PeriodEndUtc - nowUtc), Short(soonest), text),
-            new Kpi($"Most burned, {rangeLabel}", $"{burned[most] * 100:0.#}%", Short(items[most]), text),
+            new Kpi($"Most burned, {rangeLabel}", $"{data[most].Burned * 100:0.#}%", Short(items[most]), text),
         });
 
         // Every quota, most pressing first.
@@ -444,7 +463,7 @@ public partial class BurnPage : UserControl, IPage
                 _pace ? AheadText(i) : it.LeftPercent,
                 _pace && Ended(i) ? Glyphs.Info : it.StatusGlyph, _pace && Ended(i) ? "Waiting for a reading" : it.PaceText,
                 _pace && Ended(i) ? (Brush)FindResource("TextFillColorSecondaryBrush") : it.StatusBrush,
-                _pace ? (average[i] is { } a ? Fmt.Signed(a) : "–") : $"{burned[i] * 100:0.#}%",
+                _pace ? (data[i].Average is { } a ? Fmt.Signed(a) : "–") : $"{data[i].Burned * 100:0.#}%",
                 Ended(i) ? "Has reset" : Fmt.Countdown(it.Snapshot.PeriodEndUtc - nowUtc), it.ResetTooltip,
                 _pace ? it.StatusBrush : ThemeService.Brush(color[i], 200),
                 _pace ? Ahead(i) : Math.Clamp(it.Snapshot.UsedFraction, 0, 1), _pace, it.Key, it.Description);
