@@ -34,6 +34,9 @@ public sealed class UsageCollector(UsageStore store, TokenStore tokens)
 
     public DateTimeOffset? LastCollectedUtc { get; private set; }
 
+    /// <summary>Also covers automatic refreshes and callers sharing a running poll.</summary>
+    public bool IsCollecting { get { lock (_gate) return !_poll.IsCompleted; } }
+
     public event EventHandler? Updated;
 
     /// <summary>Seeds <see cref="Latest"/> from history so the UI has data before the first poll.</summary>

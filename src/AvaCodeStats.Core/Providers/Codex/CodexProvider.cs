@@ -26,10 +26,14 @@ public sealed class CodexProvider(string account, string codexHome, TokenStore t
 
     private static readonly Uri UsageEndpoint = new("https://chatgpt.com/backend-api/wham/usage");
 
+    // Never promoted from a stored or rolled-forward log reading. Not persisted with usage.
+    public IReadOnlyList<UsageSnapshot> Confirmed { get; private set; } = [];
+
     public async Task<IReadOnlyList<UsageSnapshot>> FetchAsync(CancellationToken ct)
     {
         await Task.Run(ScanLogs, ct);
         if (live && http is not null && await TryLiveAsync(ct) is { Count: > 0 } current) return current;
+        Confirmed = [];
         return tokens.GetValue(LimitsKey) is { } json
             ? ParseLimits(json, account, DateTimeOffset.UtcNow)
             : [];
@@ -57,7 +61,9 @@ public sealed class CodexProvider(string account, string codexHome, TokenStore t
             if (accountId is not null) req.Headers.Add("ChatGPT-Account-Id", accountId);
             using var res = await http!.SendAsync(req, ct);
             if (!res.IsSuccessStatusCode) return null; // expired sign-in etc.: the logs still work
-            return ParseLive(await res.Content.ReadAsStringAsync(ct), account, DateTimeOffset.UtcNow);
+            var readings = ParseLive(await res.Content.ReadAsStringAsync(ct), account, DateTimeOffset.UtcNow, out var confirmed);
+            Confirmed = confirmed;
+            return readings;
         }
         catch (Exception e) when (e is HttpRequestException or JsonException or IOException
                                    || (e is TaskCanceledException && !ct.IsCancellationRequested))
@@ -67,8 +73,13 @@ public sealed class CodexProvider(string account, string codexHome, TokenStore t
     }
 
     /// <summary>Parses the wham/usage response (same metric ids as <see cref="ParseLimits"/>, so history joins up).</summary>
-    public static IReadOnlyList<UsageSnapshot> ParseLive(string json, string account, DateTimeOffset now)
+    public static IReadOnlyList<UsageSnapshot> ParseLive(string json, string account, DateTimeOffset now) =>
+        ParseLive(json, account, now, out _);
+
+    internal static IReadOnlyList<UsageSnapshot> ParseLive(string json, string account, DateTimeOffset now,
+        out List<UsageSnapshot> confirmed)
     {
+        confirmed = [];
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
         if (!root.TryGetProperty("rate_limit", out var rl) || rl.ValueKind != JsonValueKind.Object) return [];
@@ -85,6 +96,9 @@ public sealed class CodexProvider(string account, string codexHome, TokenStore t
             result.Add(new UsageSnapshot(Id, account, $"{slot}_{minutes:0}", WindowName(minutes),
                 JsonHelpers.Num(w, "used_percent"), 100, false, reset - window, reset, now,
                 plan is null ? null : $"ChatGPT {plan}"));
+            // A missing field has historically defaulted to zero. Never plan against that default.
+            if (w.TryGetProperty("used_percent", out var value) && value.ValueKind == JsonValueKind.Number
+                && result[^1].Used is >= 0 and <= 100) confirmed.Add(result[^1]);
         }
         return result;
     }

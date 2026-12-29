@@ -4,6 +4,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using AvaCodeStats.Controls;
 using AvaCodeStats.Core;
+using AvaCodeStats.Core.News;
 using AvaCodeStats.Core.Providers.GitHubCopilot;
 using AvaCodeStats.Theming;
 
@@ -36,6 +37,15 @@ public partial class BurnPage : UserControl, IPage
     private int _version;
     /// <summary>The overview being filled in, which reads the history in the background.</summary>
     private Task _drawing = Task.CompletedTask;
+    private (string Range, string Scope, long Minute, TimeZoneInfo Zone, DateTimeOffset? Collected, Palette Palette, string Profile,
+        bool Weekly, string Keys, PaceThresholds Thresholds)? _overviewKey;
+    private sealed record History(DateTimeOffset? Collected, DateTimeOffset From, DateTimeOffset Through,
+        SubscriptionKey[] Keys, Task<List<IReadOnlyList<UsageSnapshot>>> Rows);
+    private History? _historyRows;
+    private (UsageSnapshot Snapshot, Task<IReadOnlyList<UsageSnapshot>> Samples)? _detail;
+    private (UsageSnapshot Snapshot, Task<IReadOnlyList<PeriodSummary>> Periods)? _periods;
+    internal bool IsFiltered => _scope != AllScope;
+    internal Task Drawing => _drawing;
 
     internal BurnPage(AppHost host, bool pace = false)
     {
@@ -47,6 +57,15 @@ public partial class BurnPage : UserControl, IPage
     }
 
     public string Title => _pace ? "Pace" : "Burn";
+
+    internal void ShowAll()
+    {
+        _scope = _overview = AllScope;
+        _return = null;
+        _kept = null;
+        _overviewOffset = 0;
+        Scroller.ScrollToTop();
+    }
 
     /// <summary>
     /// Picks the quota that the next refresh shows, from the top of the page. <paramref name="cameFrom"/> takes Back to
@@ -118,7 +137,7 @@ public partial class BurnPage : UserControl, IPage
 
         // All quotas, then each subscription with its quotas under it (a single-quota subscription is just the quota).
         var scopes = new List<Scope>();
-        if (items.Count > 1) scopes.Add(new(AllScope, $"All quotas ({items.Count})", true, 0));
+        if (items.Count > 0) scopes.Add(new(AllScope, $"All quotas ({items.Count})", true, 0));
         foreach (var g in groups)
         {
             if (g.Items.Count > 1)
@@ -145,6 +164,9 @@ public partial class BurnPage : UserControl, IPage
         else
         {
             _version++;
+            _overviewKey = null;
+            HistoryStatus.Text = "";
+            InPlace.SetItems(Forecasts, Array.Empty<ForecastRow>());
             Back.Visibility = Star.Visibility = Body.Visibility = Overview.Visibility = RangeHost.Visibility = Visibility.Collapsed;
             WindowFilterHost.Visibility = totalCount > 0 ? Visibility.Visible : Visibility.Collapsed;
             Empty.Visibility = Visibility.Visible;
@@ -159,7 +181,10 @@ public partial class BurnPage : UserControl, IPage
     {
         _scope = scope;
         if (IsGroup(scope)) _overview = scope;
-        Back.Visibility = !IsGroup(scope) && (items.Count > 1 || _return is not null) ? Visibility.Visible : Visibility.Collapsed;
+        Back.Visibility = !IsGroup(scope) ? Visibility.Visible : Visibility.Collapsed;
+        var now = DateTimeOffset.UtcNow;
+        var selected = items.Where(i => scope == AllScope || $"sub:{i.Snapshot.ProviderId}:{i.Snapshot.AccountId}" == scope || QuotaScope(i.Key) == scope).ToList();
+        if (!_pace) InPlace.SetItems(Forecasts, selected.Select(i => ForecastRow.For(_host, i, now)).OfType<ForecastRow>().ToList());
         var one = items.FirstOrDefault(i => QuotaScope(i.Key) == scope);
         Star.DataContext = one;
         Star.Visibility = one is not null ? Visibility.Visible : Visibility.Collapsed;
@@ -167,18 +192,24 @@ public partial class BurnPage : UserControl, IPage
         if (!_pace && one is not null)
         {
             _version++; // drop an overview still loading
+            _overviewKey = null;
             _quota = one.Snapshot;
             Overview.Visibility = RangeHost.Visibility = WindowFilterHost.Visibility = Visibility.Collapsed;
             Plan.Visibility = Visibility.Visible;
-            Draw(one.Snapshot);
+            _drawing = DrawDetailAsync(one.Snapshot);
             return;
         }
 
         _quota = null;
-        var selected = items.Where(i => scope == AllScope || $"sub:{i.Snapshot.ProviderId}:{i.Snapshot.AccountId}" == scope || QuotaScope(i.Key) == scope).ToList();
         if (selected.Count == 0) selected = items.ToList();
         Body.Visibility = Plan.Visibility = Visibility.Collapsed;
-        Overview.Visibility = RangeHost.Visibility = WindowFilterHost.Visibility = Visibility.Visible;
+        RangeHost.Visibility = WindowFilterHost.Visibility = Visibility.Visible;
+        var settings = _host.Settings;
+        var key = (_range, scope, now.UtcTicks / TimeSpan.TicksPerMinute, TimeZoneInfo.Local, _host.Collector.LastCollectedUtc,
+            ThemeService.Current, settings.ActiveProfile, settings.HideShortWindows,
+            System.Text.Json.JsonSerializer.Serialize(selected.Select(i => i.Key)), settings.Thresholds);
+        if (_overviewKey == key) return;
+        _overviewKey = key;
         _drawing = DrawOverviewAsync(selected, single: scope != AllScope);
     }
 
@@ -248,7 +279,7 @@ public partial class BurnPage : UserControl, IPage
 
     private void OnTab(object sender, RoutedEventArgs e)
     {
-        if (IsLoaded && _quota is { } q) Draw(q);
+        if (IsLoaded && _quota is { } q) _drawing = DrawDetailAsync(q);
     }
 
     private void OnRowClick(object sender, RoutedEventArgs e)
@@ -289,30 +320,48 @@ public partial class BurnPage : UserControl, IPage
         var now = DateTimeOffset.Now;
         if (range == "24h") return (now.AddHours(-24), now, true, "24 hours");
         var days = range switch { "7d" => 7, "90d" => 90, _ => 30 };
-        return (new DateTimeOffset(now.Date.AddDays(-(days - 1)), now.Offset), now, false, $"{days} days");
+        return (new DateTimeOffset(now.Date.AddDays(-(days - 1))), now, false, $"{days} days");
     }
 
     private static bool IsOver(PaceStatus s) => s is PaceStatus.SlightlyOver or PaceStatus.FarOver or PaceStatus.Exhausted;
 
     private async Task DrawOverviewAsync(List<LimitItem> items, bool single)
     {
+        var version = ++_version;
+        HistoryStatus.Text = "Loading history…";
         try
         {
-            await DrawOverviewCoreAsync(items, single);
+            await DrawOverviewCoreAsync(items, single, version);
+            if (version != _version) return;
+            HistoryStatus.Text = "History ready · " + Fmt.Count(items.Count, "quota");
+            Overview.Visibility = Visibility.Visible;
         }
         catch (Exception ex)
         {
+            if (version == _version)
+            {
+                _overviewKey = null;
+                HistoryStatus.Text = "History unavailable. Refresh to retry.";
+            }
             CrashLog.Write(ex);
         }
     }
 
-    private async Task DrawOverviewCoreAsync(List<LimitItem> items, bool single)
+    private async Task DrawOverviewCoreAsync(List<LimitItem> items, bool single, int version)
     {
-        var version = ++_version;
         var (from, to, hourly, rangeLabel) = Window(_range);
         var store = _host.Collector.Store;
-        // A little history before the range gives each quota a baseline for "burned".
-        var samples = await Task.Run(() => items.Select(i => store.GetSamples(i.Key, from.AddHours(-2), to.AddMinutes(1))).ToList());
+        // Minute ticks, news updates and theme changes reuse the same readings until collection.
+        var keys = items.Select(i => i.Key).ToArray();
+        var collected = _host.Collector.LastCollectedUtc;
+        if (_historyRows is not { } history || history.Collected != collected || history.Rows.IsFaulted
+            || history.From != from || history.Through > to || !keys.SequenceEqual(history.Keys))
+        {
+            if (_historyRows == null || !keys.SequenceEqual(_historyRows.Keys)) Overview.Visibility = Visibility.Collapsed;
+            _historyRows = new History(collected, from, to, keys,
+                Task.Run(() => keys.Select(key => store.GetSamples(key, from.AddHours(-2), to.AddMinutes(1))).ToList()));
+        }
+        var samples = await _historyRows.Rows;
         if (version != _version) return;
 
         var p = ThemeService.Current;
@@ -402,7 +451,10 @@ public partial class BurnPage : UserControl, IPage
 
         // At a glance.
         string Short(LimitItem i) => (single ? i.Title : $"{i.Provider} · {i.Title}").Replace('-', '\u2011'); // "5-hour" stays on one line
-        var runningOut = items.Where(i => i.Pace.ProjectedExhaustionUtc is not null).OrderBy(i => i.Pace.ProjectedExhaustionUtc).ToList();
+        var projections = items.Select(i => (Item: i, Pace: Projection(i.Snapshot, i.Pace, nowUtc))).ToList();
+        var runningOut = projections.Where(i => i.Pace?.ProjectedExhaustionUtc != null)
+            .OrderBy(i => i.Pace!.ProjectedExhaustionUtc).ToList();
+        var waiting = projections.Count(i => i.Pace == null);
         var lowest = items.MinBy(i => i.LeftFraction)!;
         var soonest = items.OrderBy(i => i.HasReset).ThenBy(i => i.Snapshot.PeriodEndUtc).First();
         var most = Enumerable.Range(0, items.Count).MaxBy(i => burned[i]);
@@ -426,7 +478,8 @@ public partial class BurnPage : UserControl, IPage
         {
             new Kpi("Over pace", $"{over}", $"of {Fmt.Count(items.Count, "quota")}", over > 0 ? worst.StatusBrush : ThemeService.Brush(p.Good)),
             new Kpi("Run out before reset", $"{runningOut.Count}",
-                runningOut.FirstOrDefault() is { } first ? $"{Short(first)} · {first.Pace.ProjectedExhaustionUtc!.Value.ToLocalTime():ddd d MMM HH:mm}" : "none at the current pace",
+                runningOut.Count > 0 ? $"{Short(runningOut[0].Item)} · {runningOut[0].Pace!.ProjectedExhaustionUtc!.Value.ToLocalTime():ddd d MMM HH:mm}"
+                    : waiting > 0 ? $"{waiting} awaiting measured usage" : "none at the current pace",
                 runningOut.Count > 0 ? (Brush)FindResource("StatusBadBrush") : text),
             new Kpi("Lowest left", lowest.LeftPercent, Short(lowest), lowest.StatusBrush),
             soonest.HasReset ? new Kpi("Soonest reset", "–", "all have reset; waiting for new readings", text)
@@ -456,7 +509,49 @@ public partial class BurnPage : UserControl, IPage
     private static bool IsPercent(UsageSnapshot s) => s.Entitlement == 100 && s.ProviderId != CopilotQuotaParser.ProviderId;
     private static string Amount(UsageSnapshot s, double v) => IsPercent(s) ? $"{v:0.#}%" : $"{v:N0}";
 
-    private void Draw(UsageSnapshot snap)
+    // A tick changes the budget left, but cannot slow the rate measured at the last observation.
+    private PaceInfo? Projection(UsageSnapshot snap, PaceInfo pace, DateTimeOffset now)
+    {
+        if (snap.ProviderId != "codex") return pace;
+        if (!_host.Confirmed(snap).Contains(snap) || ResetScenario.Observed(snap, now) == null) return null;
+        var measured = PaceCalculator.Calculate(snap, snap.TimestampUtc, _host.Settings.Thresholds);
+        return pace with { ProjectedUsedAtReset = measured.ProjectedUsedAtReset, ProjectedExhaustionUtc = measured.ProjectedExhaustionUtc };
+    }
+
+    private async Task DrawDetailAsync(UsageSnapshot snap)
+    {
+        var version = ++_version;
+        try
+        {
+            var store = _host.Collector.Store;
+            if (_detail?.Snapshot != snap)
+                _detail = (snap, Task.Run(() => store.GetSamples(snap.Key, snap.PeriodStartUtc, snap.PeriodEndUtc)));
+            var history = TabHistory.IsChecked == true;
+            if (history && _periods?.Snapshot != snap)
+                _periods = (snap, Task.Run(() => store.GetPeriodSummaries(snap.Key)));
+            if (!_detail.Value.Samples.IsCompleted || (history && !_periods!.Value.Periods.IsCompleted))
+            {
+                HistoryStatus.Text = "Loading history…";
+                Body.Visibility = Visibility.Collapsed;
+            }
+            var samples = await _detail.Value.Samples;
+            if (version != _version) return;
+            var periods = history ? await _periods!.Value.Periods : null;
+            if (version != _version) return;
+            Draw(snap, samples, periods);
+            HistoryStatus.Text = "History ready · " + Fmt.Count(samples.Count, "reading");
+        }
+        catch (Exception ex)
+        {
+            if (version != _version) return;
+            _detail = null;
+            _periods = null;
+            HistoryStatus.Text = "History unavailable. Refresh to retry.";
+            CrashLog.Write(ex);
+        }
+    }
+
+    private void Draw(UsageSnapshot snap, IReadOnlyList<UsageSnapshot> samples, IReadOnlyList<PeriodSummary>? periods)
     {
         Body.Visibility = Visibility.Visible;
         Empty.Visibility = Visibility.Collapsed;
@@ -464,7 +559,9 @@ public partial class BurnPage : UserControl, IPage
         var p = ThemeService.Current;
         var now = DateTimeOffset.UtcNow;
         var pace = PaceCalculator.Calculate(snap, now, _host.Settings.Thresholds);
-        var samples = _host.Collector.Store.GetSamples(snap.Key, snap.PeriodStartUtc, snap.PeriodEndUtc);
+        var projection = Projection(snap, pace, now);
+        var project = projection != null;
+        pace = projection ?? pace;
         var last24 = UsageAnalytics.BurnedWithin(samples, snap, TimeSpan.FromHours(24));
         var status = ThemeService.Brush(p.ForStatus(pace.Status));
         var text = (Brush)FindResource("TextFillColorPrimaryBrush");
@@ -484,6 +581,7 @@ public partial class BurnPage : UserControl, IPage
         var end = snap.PeriodEndUtc.ToLocalTime();
         Period.Text = $"Period {start:ddd d MMM HH:mm} – {end:ddd d MMM HH:mm}";
         Plan.Text = string.Join("  ·  ", new[] { snap.AccountId == "default" ? null : Privacy.Account(_host.Settings, snap.ProviderId, snap.AccountId), Fmt.Plan(snap.PlanName) }.Where(x => !string.IsNullOrEmpty(x)));
+        if (snap.ProviderId == "grok-bot") Period.Text += " · Weekly total. See Grok Bot usage for the source split.";
 
         var shortWindow = (snap.PeriodEndUtc - snap.PeriodStartUtc).TotalDays < 1.5;
         Brush? Warn(bool b) => b ? (Brush)FindResource("StatusWarnBrush") : null;
@@ -497,7 +595,8 @@ public partial class BurnPage : UserControl, IPage
                 : pace.DaysOverPace >= 0 ? $"{pace.DaysOverPace:0.0} days ahead of pace" : $"{-pace.DaysOverPace:0.0} days in hand", status),
             new Kpi("Budget per day", Amount(snap, pace.DailyBudgetLeft), $"even pace is {Amount(snap, pace.DailyAllowance)}",
                 Warn(pace.DailyBudgetLeft < pace.DailyAllowance) ?? text),
-            new Kpi("At reset", $"{pace.ProjectedUsedAtReset / snap.Entitlement:P0}",
+            !project ? new Kpi("At reset", "–", "waiting for measured usage", text)
+            : new Kpi("At reset", $"{pace.ProjectedUsedAtReset / snap.Entitlement:P0}",
                 pace.ProjectedExhaustionUtc is { } ex ? $"runs out {ex.ToLocalTime():ddd d MMM HH:mm}" : "at the current average",
                 pace.ProjectedExhaustionUtc is null ? text : (Brush)FindResource("StatusBadBrush")),
             new Kpi("Last 24 hours", last24 is { } b ? Amount(snap, b) : "–",
@@ -508,11 +607,11 @@ public partial class BurnPage : UserControl, IPage
         });
 
         Chart.Model = TabDaily.IsChecked == true ? DailyModel(snap, samples, pace)
-            : TabHistory.IsChecked == true ? HistoryModel(snap)
-            : PeriodModel(snap, samples, pace, now);
+            : periods != null ? HistoryModel(snap, periods)
+            : PeriodModel(snap, samples, pace, now, project);
     }
 
-    private static ChartModel PeriodModel(UsageSnapshot snap, IReadOnlyList<UsageSnapshot> samples, PaceInfo pace, DateTimeOffset now)
+    private static ChartModel PeriodModel(UsageSnapshot snap, IReadOnlyList<UsageSnapshot> samples, PaceInfo pace, DateTimeOffset now, bool project)
     {
         var p = ThemeService.Current;
         var start = snap.PeriodStartUtc.LocalDateTime.ToOADate();
@@ -530,12 +629,12 @@ public partial class BurnPage : UserControl, IPage
         {
             XKind = XAxisKind.Days, XMin = start, XMax = end, NowX = nowX,
             // Room for the quota, the projection and every reading (one can be higher than now after a correction).
-            YMax = Math.Max(Math.Max(snap.Entitlement, pace.ProjectedUsedAtReset), ys.Max()) * 1.05,
+            YMax = Math.Max(Math.Max(snap.Entitlement, project ? pace.ProjectedUsedAtReset : 0), ys.Max()) * 1.05,
             FormatY = v => Amount(snap, v), FormatValue = v => Amount(snap, v),
         };
         m.Series.Add(new ChartSeries { Name = "Used", Color = status, X = xs.ToArray(), Y = ys.ToArray(), Kind = SeriesKind.Area, Thickness = 2.5 });
         m.Series.Add(new ChartSeries { Name = "Even pace", Color = p.TextSecondary, X = [start, end], Y = [0, snap.Entitlement], Dashed = true, Thickness = 1.5, Straight = true });
-        m.Series.Add(new ChartSeries { Name = "Projection", Color = status, X = [nowX, end], Y = [snap.Used, pace.ProjectedUsedAtReset], Dashed = true, Thickness = 2, InTooltip = false });
+        if (project) m.Series.Add(new ChartSeries { Name = "Projection", Color = status, X = [nowX, end], Y = [snap.Used, pace.ProjectedUsedAtReset], Dashed = true, Thickness = 2, InTooltip = false });
         m.Lines.Add(new ReferenceLine(snap.Entitlement, $"Quota {Amount(snap, snap.Entitlement)}", p.Bad));
         return m;
     }
@@ -570,11 +669,11 @@ public partial class BurnPage : UserControl, IPage
         return m;
     }
 
-    private ChartModel HistoryModel(UsageSnapshot snap)
+    private static ChartModel HistoryModel(UsageSnapshot snap, IReadOnlyList<PeriodSummary> history)
     {
         var p = ThemeService.Current;
         var monthly = (snap.PeriodEndUtc - snap.PeriodStartUtc).TotalDays >= 27;
-        var periods = _host.Collector.Store.GetPeriodSummaries(snap.Key).TakeLast(12).ToList();
+        var periods = history.TakeLast(12).ToList();
         var labels = periods.Select(x => x.PeriodStartUtc.ToLocalTime().ToString(monthly ? "MMM yyyy" : "d MMM")).ToArray();
         var m = new ChartModel
         {

@@ -2,6 +2,8 @@
 
 A Windows tray app that tracks AI coding subscriptions, shows whether you are burning them faster than an even pace, and keeps a history of usage, tokens and cost.
 
+[29 December 2026 · Plan for an early reset, see the cache mix and compare subscription fees](docs/changes/2026-12-29/README.md)
+
 <img src="docs/tour.gif" alt="Showcase: the tray ring, the popup, starred quotas, Burn, one quota in detail, Pace for Work / Personal / All, and the four looks" width="760">
 
 *That is a short cut. The whole showcase (90 seconds, no sound) is below; the GitHub mobile app shows only the GIF. The usage in it is made up.*
@@ -58,7 +60,11 @@ For a Copilot Business or Enterprise seat that reports organization-pooled AI cr
 
 Snapshots are stored in SQLite every 5 minutes: changes always, unchanged readings at most hourly. Log files are read incrementally (conversation databases when they change) and their token events are copied into the database, so history survives the tools cleaning up their own logs.
 
-Data lives in `%LOCALAPPDATA%\AvaCodeStats` (`settings.json`, `usage.db`). Set `AVACODESTATS_DATA` to use another folder.
+Data lives in `%LOCALAPPDATA%\AvaCodeStats` (`settings.json`, `usage.db` and the optional `public-news.json` cache). Set `AVACODESTATS_DATA` to use another folder.
+
+**Settings → Public news** has two independent switches, both off by default. Forecasts read two public trackers for Codex. Lab news reads official OpenAI and Claude releases and includes selected dated offers. The dashboard makes anonymous requests for enabled providers. The [source list and privacy details](docs/changes/2026-12-29/README.md#sources-and-privacy) cover caching, expiry, eligibility and offline use.
+
+Enter optional monthly USD fees under **Subscriptions** to compare estimated local API value with prorated fees. **Who does the work** on Limits uses the same 30-day report as Cost. Select **See Cost** to inspect the calculation.
 
 ## Settings
 

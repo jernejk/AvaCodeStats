@@ -55,6 +55,9 @@ public sealed class SubscriptionConfig
     /// <summary>Also track unlimited quotas / quotas with no entitlement.</summary>
     public bool IncludeUnlimited { get; set; }
 
+    /// <summary>Optional subscription fee in USD. Never inferred from usage.</summary>
+    public double? MonthlyUsd { get; set; }
+
     [JsonIgnore]
     public string Source => $"{Provider}:{Account}";
 }
@@ -112,6 +115,10 @@ public sealed class AppSettings
 
     /// <summary>Ask Codex's own usage endpoint for live limits (falls back to its logs).</summary>
     public bool CodexLiveUsage { get; set; } = true;
+
+    public bool ResetForecasts { get; set; }
+    public bool LabNews { get; set; }
+    public DateTimeOffset? NewsSnoozedUntil { get; set; }
 
     /// <summary>Start with Windows (installed copy only). On by default; turning it off in Settings sticks.</summary>
     public bool StartWithWindows { get; set; } = true;

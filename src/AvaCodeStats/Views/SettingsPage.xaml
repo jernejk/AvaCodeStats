@@ -103,6 +103,17 @@
                 </StackPanel>
             </Border>
 
+            <TextBlock Text="Public news" Style="{StaticResource Subtitle}" FontSize="16" Margin="0,24,0,8" />
+            <Border Style="{StaticResource Card}">
+                <StackPanel>
+                    <CheckBox x:Name="ResetForecasts" Checked="OnNews" Unchecked="OnNews" Content="Compare possible early resets with live Codex limits" />
+                    <CheckBox x:Name="LabNews" Checked="OnNews" Unchecked="OnNews" Content="Show model launches, selected features and temporary limits" Margin="0,4" />
+                    <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,2,0,12"
+                               Text="Anonymous requests to codex-reset.com and codex-resets.com for forecasts, OpenAI and Claude for releases. No account details are sent. News stays on the dashboard." />
+                    <Button x:Name="Snooze" Click="OnNews" />
+                </StackPanel>
+            </Border>
+
             <TextBlock Text="Subscriptions" Style="{StaticResource Subtitle}" FontSize="16" Margin="0,24,0,8" />
             <Border Style="{StaticResource Card}" Padding="20,12">
                 <StackPanel>
@@ -115,16 +126,23 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <Ellipse Width="9" Height="9" Fill="{Binding Dot}" VerticalAlignment="Center" HorizontalAlignment="Left" />
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding Name}" Style="{StaticResource Body}" />
-                                        <TextBlock Text="{Binding Source}" Style="{StaticResource Caption}" />
+                                        <TextBlock Text="{Binding Name}" Style="{StaticResource Body}" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{Binding Source}" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" />
                                     </StackPanel>
-                                    <ComboBox Grid.Column="2" Width="140" Margin="0,0,16,0" VerticalAlignment="Center"
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,16,0">
+                                        <TextBlock Style="{StaticResource Caption}" Text="USD / month" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                        <TextBox Width="86" Text="{Binding Fee, ValidatesOnExceptions=True, UpdateSourceTrigger=LostFocus}"
+                                                 AutomationProperties.Name="{Binding Name, StringFormat=Monthly price in USD for {0}}"
+                                                 ToolTip="Optional monthly fee for subscription leverage. Leave blank to exclude." />
+                                    </StackPanel>
+                                    <ComboBox Grid.Column="3" Width="140" Margin="0,0,16,0" VerticalAlignment="Center"
                                               ItemsSource="{Binding ProfileChoices}" SelectedItem="{Binding Profile, Mode=TwoWay}"
                                               AutomationProperties.Name="{Binding Name, StringFormat=Profile of {0}}" />
-                                    <CheckBox Grid.Column="3" Content="Track" IsChecked="{Binding Enabled, Mode=TwoWay}" VerticalAlignment="Center"
+                                    <CheckBox Grid.Column="4" Content="Track" IsChecked="{Binding Enabled, Mode=TwoWay}" VerticalAlignment="Center"
                                               AutomationProperties.Name="{Binding Name, StringFormat=Track {0}}" />
                                 </Grid>
                             </DataTemplate>

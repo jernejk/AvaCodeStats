@@ -26,12 +26,16 @@ public partial class MainWindow : Window
     private IPage? _current;
     internal IPage? CurrentPage => _current;
     private bool _syncing;
-    private bool _refreshing;
+    private bool _openingQuota;
 
     internal MainWindow(AppHost host)
     {
         _host = host;
         InitializeComponent();
+        NavBurn.Click += (_, _) =>
+        {
+            if (_current is BurnPage { IsFiltered: true }) Navigate("burn");
+        };
         FitToScreen(SystemParameters.WorkArea);
         SizeChanged += (_, _) => FitRail();
         SourceInitialized += (_, _) => ThemeService.ApplyTitleBar(this);
@@ -94,7 +98,9 @@ public partial class MainWindow : Window
     {
         var burn = (BurnPage)Page("burn");
         burn.Select(key, fromLimits ? () => BackToLimits(key) : null);
-        Navigate("burn");
+        _openingQuota = true;
+        try { Navigate("burn"); }
+        finally { _openingQuota = false; }
         UpdateLayout(); // puts the page in the window: only there can its controls have the keyboard
         burn.Back.Focus();
     }
@@ -104,6 +110,17 @@ public partial class MainWindow : Window
         Navigate("limits");
         UpdateLayout();
         Host.FocusRow(key.ToString());
+    }
+
+    internal async void ShowCost()
+    {
+        var cost = (AnalyticsPage)Page("cost");
+        cost.Range30.IsChecked = true;
+        Navigate("cost");
+        await cost.Ready;
+        if (cost != CurrentPage) return;
+        UpdateLayout();
+        cost.Leverage.BringIntoView();
     }
 
     private void OnNav(object sender, RoutedEventArgs e) => Show(Rail.First(r => r.Button == sender).Page);
@@ -141,6 +158,7 @@ public partial class MainWindow : Window
     private void Show(string name)
     {
         var page = _current = Page(name);
+        if (name == "burn" && !_openingQuota) ((BurnPage)page).ShowAll();
         Host.Content = page;
         PageTitle.Text = page.Title;
         ProfileSwitch.Visibility = page.UsesProfile ? Visibility.Visible : Visibility.Hidden;
@@ -158,8 +176,7 @@ public partial class MainWindow : Window
 
     private void OnThemeChanged()
     {
-        // The pages out of view too, or they would open in the old colours for a moment.
-        foreach (var p in _pages.Values) if (p != _current) p.Refresh();
+        // Hidden pages pick up the palette on navigation without starting background queries.
         OnChanged();
     }
 
@@ -180,26 +197,22 @@ public partial class MainWindow : Window
     {
         if (_syncing || sender is not RadioButton { Tag: string profile } || _host.Settings.ActiveProfile == profile) return;
         _host.Settings.ActiveProfile = profile;
+        if (_current is BurnPage burn) burn.ShowAll();
         _host.SaveSettings();
     }
 
     private async void OnRefresh(object sender, RoutedEventArgs e)
     {
-        _refreshing = true;
-        UpdateStatus();
-        try { await _host.RefreshAsync(); }
-        finally
-        {
-            _refreshing = false;
-            UpdateStatus();
-        }
+        if (!_host.Collector.IsCollecting) await _host.RefreshAsync();
     }
 
-    private void UpdateStatus()
+    internal void UpdateStatus()
     {
         var errors = _host.Errors(_current?.UsesProfile == true ? _host.Settings.ActiveProfile : Profiles.Unified);
-        RefreshButton.Opacity = _refreshing ? 0.4 : 1; // dimmed, not disabled: that would take the keyboard from it
-        var updated = !_refreshing && _host.Collector.LastCollectedUtc is { } t ? $"Updated {t.ToLocalTime():HH:mm}" : "Refreshing…";
+        var loading = _host.Collector.IsCollecting;
+        RefreshButton.Opacity = loading ? 0.4 : 1; // dimming keeps the keyboard on the button
+        var updated = !loading && _host.Collector.LastCollectedUtc is { } t ? $"Updated {t.ToLocalTime():HH:mm}" : "Refreshing…";
+        ProgressStrip.Width = loading || _host.Collector.LastCollectedUtc == null ? 96 : 0;
         Status.Text = errors.Count > 0 ? $"{updated}  ·  {string.Join("  ·  ", errors)}" : updated;
         Status.ToolTip = errors.Count > 0 ? string.Join('\n', errors) : null; // in full: the line may be cut short
         Status.Foreground = errors.Count > 0

@@ -111,10 +111,17 @@ public static class AntigravityLogs
     /// <summary>Both metadata columns, read in one snapshot; the connection closes before they are parsed.</summary>
     private static (List<(long, byte[])> Steps, List<(long, byte[])> Generations) Rows(string path)
     {
-        // Read-only and unpooled, so Antigravity's database is never held open.
+        // SQLite may create sidecars even for a read-only WAL database. Open a closed database
+        // as immutable, but keep locking and visible WAL writes for a live conversation.
+        var wal = path + "-wal";
+        var shm = path + "-shm";
+        var closed = !File.Exists(wal) && !File.Exists(shm);
+        if (!closed && (!File.Exists(wal) || !File.Exists(shm)))
+            throw new IOException("Conversation journal is changing. Retry on the next scan.");
         using var c = new SqliteConnection(new SqliteConnectionStringBuilder
         {
-            DataSource = path, Mode = SqliteOpenMode.ReadOnly, Pooling = false, DefaultTimeout = 2,
+            DataSource = closed ? new Uri(Path.GetFullPath(path)).AbsoluteUri + "?immutable=1" : path,
+            Mode = SqliteOpenMode.ReadOnly, Pooling = false, DefaultTimeout = 2,
         }.ToString());
         c.Open();
         using var tx = c.BeginTransaction(deferred: true);

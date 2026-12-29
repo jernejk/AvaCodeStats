@@ -1,0 +1,66 @@
+<UserControl x:Class="AvaCodeStats.Views.ResetPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             DataContextChanged="OnUpdate" Visibility="Collapsed">
+    <Border Margin="10,4,10,10" CornerRadius="6" Padding="14,10"
+            Background="{DynamicResource ControlFillColorSecondaryBrush}"
+            BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}" BorderThickness="1">
+        <StackPanel>
+            <DockPanel>
+                <TextBlock x:Name="Multiplier" DockPanel.Dock="Right" Style="{StaticResource BodyStrong}" />
+                <TextBlock Text="{Binding Title}" Style="{StaticResource BodyStrong}" TextWrapping="Wrap" />
+            </DockPanel>
+            <StackPanel x:Name="Comparison">
+                <UniformGrid Columns="3" Margin="0,8,0,2">
+                    <StackPanel>
+                        <TextBlock Text="Scheduled" Style="{StaticResource Caption}" />
+                        <TextBlock x:Name="Normal" Style="{StaticResource BodyStrong}" FontSize="18" />
+                        <TextBlock x:Name="NormalPace" Style="{StaticResource Caption}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <StackPanel>
+                        <TextBlock Text="If it resets early" Style="{StaticResource Caption}" />
+                        <TextBlock x:Name="Early" Style="{StaticResource BodyStrong}" FontSize="18" />
+                        <TextBlock x:Name="EarlyPace" Style="{StaticResource Caption}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <StackPanel>
+                        <TextBlock Text="Observed this week" Style="{StaticResource Caption}" />
+                        <TextBlock x:Name="Observed" Style="{StaticResource BodyStrong}" FontSize="18" />
+                        <TextBlock x:Name="ObservedNote" Style="{StaticResource Caption}" TextWrapping="Wrap" />
+                    </StackPanel>
+                </UniformGrid>
+                <TextBlock x:Name="Caps" Style="{StaticResource Caption}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                <ToggleButton x:Name="Expand" Checked="OnExpand" Unchecked="OnExpand" Margin="0,8,0,4" Padding="0,4" HorizontalAlignment="Left"
+                              AutomationProperties.Name="{Binding Text, ElementName=Risk}">
+                    <ToggleButton.Template>
+                        <ControlTemplate TargetType="ToggleButton">
+                            <Border Background="Transparent" Padding="{TemplateBinding Padding}">
+                                <DockPanel>
+                                    <TextBlock x:Name="Chevron" Style="{StaticResource Glyph}" Margin="0,0,8,0" FontSize="11" Text="&#xE76C;" />
+                                    <ContentPresenter />
+                                </DockPanel>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsChecked" Value="True">
+                                    <Setter TargetName="Chevron" Property="Text" Value="&#xE70D;" />
+                                </Trigger>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Chevron" Property="Foreground" Value="{DynamicResource HeroBrush}" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </ToggleButton.Template>
+                    <TextBlock x:Name="Risk" Style="{StaticResource BodyStrong}" TextWrapping="Wrap" />
+                </ToggleButton>
+                <StackPanel x:Name="Details" Visibility="Collapsed" Margin="0,2,0,6">
+                    <Slider x:Name="Extra" Minimum="0" Maximum="100" SmallChange="1" LargeChange="10" ValueChanged="OnSpend"
+                            AutomationProperties.Name="Extra spending as a percentage of the at-risk balance" />
+                    <TextBlock x:Name="Miss" Style="{StaticResource BodyStrong}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                </StackPanel>
+            </StackPanel>
+            <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0">
+                <Hyperlink Click="OnPost"><Run Text="{Binding Source, Mode=OneWay}" /></Hyperlink>
+                <Run Text="{Binding Trust, Mode=OneWay}" />
+            </TextBlock>
+        </StackPanel>
+    </Border>
+</UserControl>

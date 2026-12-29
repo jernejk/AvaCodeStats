@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using AvaCodeStats.Controls;
 using AvaCodeStats.Core;
+using AvaCodeStats.Core.News;
 
 namespace AvaCodeStats.Views;
 
@@ -28,6 +29,12 @@ public partial class LimitsPage : UserControl, IPage
         var s = _host.Settings;
         if (s.ActiveProfile != Profiles.Starred) _kept.Clear();
         var items = LimitItem.For(_host, s.ActiveProfile, _kept);
+        var now = DateTimeOffset.UtcNow;
+        foreach (var item in items) item.Forecast = ForecastRow.For(_host, item, now);
+        var news = _host.News(now).Items;
+        FromLabs.Visibility = news.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        InPlace.SetItems(NewsItems, news.Select(b => new Story(b.Update, b.IsNew)).ToList());
+        Activity.Refresh(_host, _window);
         // Each quota in Starred was chosen, so none of them is folded away.
         InPlace.SetItems(Groups, LimitGroup.From(items, s, Profiles.IsMixed(s.ActiveProfile), s.ActiveProfile == Profiles.Starred ? null : s.CollapsedGroups));
 
@@ -36,6 +43,19 @@ public partial class LimitsPage : UserControl, IPage
         InPlace.SetItems(OrgPools, pools);
         Empty.Visibility = items.Count == 0 && pools.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         Empty.Text = _host.NothingStarred(s.ActiveProfile, "Choose All") ?? _host.NothingYet("limits", s.ActiveProfile);
+    }
+
+    private sealed record Story(LabUpdate Update, bool IsNew)
+    {
+        public string Heading => (IsNew ? "New · " : "") + Update.Title + " ↗";
+        public string Detail => "  " + Update.Detail + (Update.Kind != NewsKind.Boost
+            ? $" · {Update.Published.ToLocalTime():d MMM}" : Update.Provider == "grok-bot" ? "" : $" · until {Update.Expires.ToLocalTime():d MMM HH:mm}");
+    }
+
+    private void OnStory(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkContentElement { DataContext: Story story } && story.Update.Visible(DateTimeOffset.UtcNow))
+            ForecastRow.Open(story.Update.Url);
     }
 
     private void OnGroupClick(object sender, RoutedEventArgs e)

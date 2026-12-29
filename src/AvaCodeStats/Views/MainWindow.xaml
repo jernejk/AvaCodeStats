@@ -71,7 +71,11 @@
 
                 <ContentControl x:Name="Host" Grid.Row="1" Focusable="False" />
 
-                <TextBlock x:Name="Status" Grid.Row="2" Style="{StaticResource Caption}" Margin="36,6,28,10" MaxWidth="1128" TextTrimming="CharacterEllipsis" />
+                <StackPanel Grid.Row="2" Margin="36,0,28,10">
+                    <Border x:Name="ProgressStrip" Height="2" CornerRadius="1" HorizontalAlignment="Left" Background="{DynamicResource HeroBrush}" />
+                    <TextBlock x:Name="Status" Style="{StaticResource Caption}" Margin="0,4,0,0" MaxWidth="1128" TextTrimming="CharacterEllipsis"
+                               AutomationProperties.LiveSetting="Polite" />
+                </StackPanel>
             </Grid>
         </Border>
     </Grid>
