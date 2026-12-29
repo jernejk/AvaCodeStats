@@ -4,6 +4,8 @@ A Windows tray app that tracks AI coding subscriptions, shows whether you are bu
 
 [29 December 2026 · Explore Resets and News, plan for an early reset and compare subscription fees](docs/changes/2026-12-29/README.md)
 
+[Watch the new Windows features in 65 seconds (MP4)](docs/changes/2026-12-29/windows-features.mp4?raw=true)
+
 <img src="docs/tour.gif" alt="Showcase: the tray ring, the popup, starred quotas, Burn, one quota in detail, Pace for Work / Personal / All, and the four looks" width="760">
 
 *That is a short cut. The whole showcase (90 seconds, no sound) is below; the GitHub mobile app shows only the GIF. The usage in it is made up.*

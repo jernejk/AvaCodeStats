@@ -22,7 +22,9 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
-        var lane = Path.GetFullPath(args.Single());
+        var video = args is [_, "--video", var output] ? Path.GetFullPath(output) : null;
+        var lane = Path.GetFullPath(video == null ? args.Single() : args[0]);
+        if (video != null) System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.GetCultureInfo("en-US");
         Directory.CreateDirectory(Path.Combine(lane, "evidence"));
         var data = Directory.CreateDirectory(Path.Combine(lane, "sample-" + Guid.NewGuid().ToString("N"))).FullName;
         Environment.SetEnvironmentVariable("AVACODESTATS_DATA", data);
@@ -33,7 +35,12 @@ internal static class Program
         });
         app.Startup += async (_, _) =>
         {
-            try { await RunAsync(lane); await CheckDenseHistory(data); app.Shutdown(0); }
+            try
+            {
+                await RunAsync(lane, video);
+                if (video == null) await CheckDenseHistory(data);
+                app.Shutdown(0);
+            }
             catch (Exception e) { Console.Error.WriteLine(e); app.Shutdown(1); }
         };
         return app.Run();
@@ -80,7 +87,7 @@ internal static class Program
         Console.WriteLine($"PASS · 25,920 readings · cold {cold:0.0} ms, dispatcher yield {dispatch:0.0} ms, 10 cached reads {timer.Elapsed.TotalMilliseconds:0.0} ms total");
     }
 
-    private static async Task RunAsync(string lane)
+    private static async Task RunAsync(string lane, string? video)
     {
         var settings = new AppSettings
         {
@@ -145,6 +152,13 @@ internal static class Program
         window.Navigate("limits");
         window.Show();
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+
+        if (video != null)
+        {
+            await FeatureVideo.RecordAsync(video, host, window, week);
+            window.Close();
+            return;
+        }
 
         async Task Shot(string name)
         {

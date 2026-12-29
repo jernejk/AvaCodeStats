@@ -1,5 +1,17 @@
 # 29 December 2026 · Windows
 
+[Watch the Windows walkthrough (MP4, 1 min 5 sec)](windows-features.mp4?raw=true)
+
+The captioned video uses sample data in light and dark mode. Follow a Codex run from a five-hour limit to a possible early reset, then compare the estimated cost of the work across plans.
+
+| Time | What to look for |
+| --- | --- |
+| 0:04 | Filter the local **Resets** timeline to find a week that ended two days early. |
+| 0:14 | In **News**, compare a matching public post with a manual grant and a grouped model launch. |
+| 0:24 | Compare the scheduled and conditional rates in **Limits**. At 0:30 the reserve slider changes. |
+| 0:36 | In **Burn**, open one quota and see what happens when the trackers disagree. |
+| 0:49 | Inspect uncached tokens, subscription leverage and the estimated savings from cache reads. |
+
 ## When did my limits reset?
 
 Open **Resets** with Ctrl+7, the shortcut above the bars in **Limits**, or the tray menu. It works with every public source switched off. Choose the past 7, 30 or 90 days and switch profiles to compare the limits you follow. **Coming up** includes short windows. Choose any limit or log entry to inspect its Burn chart and press Alt+Left to return.
@@ -69,3 +81,9 @@ dotnet run --project tests/AvaCodeStats.Demo -c Release -- .lane
 ```
 
 The last command creates an isolated synthetic database under `.lane` and renders light, dark and narrow WPF screenshots into `.lane/evidence`. It uses fabricated readings, sample announcements and 30,000 token events. It exercises the reset timeline and log, announcement matching, pause and resume, the slider, ordinary navigation and drill-ins, profile changes, report reuse, import invalidation, accessibility names, disabled news and tray isolation. It prints local refresh timings including layout. It skips normal app startup, provider discovery, personal files and network polling.
+
+To record the walkthrough, use the same demo with FFmpeg on your path and a new output filename. Only the off-screen sample window is rendered. The MP4 contains no audio.
+
+```powershell
+dotnet run --project tests/AvaCodeStats.Demo -c Release -- .lane --video .lane/evidence/windows-features.mp4
+```
