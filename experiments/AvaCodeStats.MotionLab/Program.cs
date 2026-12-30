@@ -24,6 +24,7 @@ internal static class Program
 
         Func<Task> action;
         if (args is [_, "verify"]) action = Checks.RunAsync;
+        else if (args is [_, "overlay", "isolated"]) action = OverlayProbe.RunAsync;
         else if (args is [_, "preflight"]) action = PreflightAsync;
         else if (args is [_, "pixels"] or [_, "pixels", "baseline" or "shared"])
             action = () => WithDisplayAsync(() => PixelChecks.RunAsync(args[^1] == "baseline", args[^1] == "shared"));
@@ -62,6 +63,7 @@ internal static class Program
             Console.Error.WriteLine("Use --experimental builds <fixture> [shared] for detached construction costs.");
             Console.Error.WriteLine("Use --experimental trial <isolated|window> <disabled|still|wpf|composition> <moving fixture> [baseline for composition]");
             Console.Error.WriteLine("Use --experimental preflight to check the session display and power state.");
+            Console.Error.WriteLine("Check click-through and focus with --experimental overlay isolated.");
             Console.Error.WriteLine("Use --experimental lifetime isolated <still|wpf|composition> <moving fixture> [extended]");
             Console.Error.WriteLine(string.Join(" ", Fixtures.Names));
             return 2;
@@ -73,7 +75,7 @@ internal static class Program
             process.PriorityClass = ProcessPriorityClass.Idle;
         }
         int timeout = args[1] != "lifetime" ? 45 : args.Length == 6 ? 180 : 90;
-        return args is [_, "measure" or "cancel" or "trial" or "lifetime", "isolated", ..]
+        return args is [_, "measure" or "cancel" or "trial" or "lifetime" or "overlay", "isolated", ..]
             or [_, "pixels" or "cadence" or "builds" or "preflight", ..]
             ? IsolatedDesktop.Run(() => Run(action), timeout) : Run(action);
     }

@@ -40,6 +40,32 @@ internal static class IsolatedDesktop
             throw new InvalidOperationException("The desktop is not confirmed inactive.");
     }
 
+    // An observer on a different input queue checks that click-through is not
+    // just WPF returning HTTRANSPARENT to another window on the same thread.
+    public static async Task<T> ObserveAsync<T>(Func<T> read)
+    {
+        RequireInactive();
+        nint desktop = assigned;
+        var value = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var observer = new Thread(() =>
+        {
+            try
+            {
+                if (!SetThreadDesktop(desktop)) throw new Win32Exception(Marshal.GetLastWin32Error());
+                assigned = desktop;
+                RequireInactive();
+                value.SetResult(read());
+            }
+            catch (Exception error) { value.SetException(error); }
+        }) { IsBackground = true };
+        observer.Start();
+        try { return await value.Task.WaitAsync(TimeSpan.FromSeconds(2)); }
+        finally
+        {
+            if (!observer.Join(1000)) throw new TimeoutException("Observer did not exit.");
+        }
+    }
+
     public static int Run(Func<int> run, int timeoutSeconds)
     {
         nint handle = 0;

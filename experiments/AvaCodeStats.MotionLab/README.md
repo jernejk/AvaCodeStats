@@ -2,6 +2,14 @@
 
 **Experimental · disabled by default.** This standalone .NET 10 harness lives outside the AvaCodeStats solution. Running the tray app never starts it. The lab has no project reference to the app, providers or data stores. It uses synthetic artwork, labels and usage values throughout.
 
+## Check what receives input
+
+[![Three test points on the floating orbit caption, before and after click-through](../../docs/motion/delivery.gif)](../../docs/motion/delivery.mp4?raw=true)
+
+**[Watch all five chapters · 21.8 seconds](../../docs/motion/delivery.mp4?raw=true)** · [Phase 6 method and limits](Delivery.md) · [Window checks](Delivery.csv)
+
+The dots mark three points on the caption. With click-through enabled, Windows found the window underneath at every point. The film replays the result over a synthetic desktop, then shows the robot lineup, a reset during chart refresh, a 2× notice and a still launch. The lab accepts only `--experimental overlay isolated` for this probe. It never switches desktops.
+
 ## Inspect cleanup and scene construction
 
 [![The same orbit announcement with motion and with a still fallback](../../docs/motion/lifetime.gif)](../../docs/motion/lifetime.mp4?raw=true)
@@ -143,6 +151,6 @@ For the repository videos, the encoder converted BGRA to BT.709 limited-range YU
 
 The two renderers share the 900 × 520 DIP stage, static WPF text, chart and background. The moving shapes come from the same deterministic tracks sampled at 30 points per second with linear interpolation. A change of depth layer uses a single step to prevent a half-transparent handover. WPF uses drawing groups and animation clocks. Windows Composition uses shape visuals and compositor keyframes. Playback has no application frame timer. The sample rate describes keyframe spacing. Actual frame delivery needs a separate measurement.
 
-The pixel probe compares selected poses. The cadence and GPU probes cover visual capture intervals and some process-local work. They cannot establish delivered frame rate, total GPU use, startup impact in an integrated app or battery cost. Measure those separately with the same fixture, display scaling and power conditions. The harness has no launch feed, event queue, notification hooks, click-through overlay, display fan-out or installer.
+The pixel probe compares selected poses. The cadence and GPU probes cover visual capture intervals and some process-local work. They cannot establish delivered frame rate, total GPU use, startup impact in an integrated app or battery cost. Measure those separately with the same fixture, display scaling and power conditions. The queue and click-through checks use synthetic inputs in the lab. There is no live feed, session listener, multi-display fan-out or installer.
 
 The scene timing and fixture categories follow the [RingBar reference gallery](https://github.com/jernejk/duo-ringbar/blob/c9b36c6e46a5abea53837ef63fbdcd4bd4be2850/docs/changes/2026-12-29/README.md#all-animations). The orbital geometry follows [RingBar's Luna correction](https://github.com/jernejk/duo-ringbar/pull/9). See also Microsoft's [WPF visual layer guide](https://learn.microsoft.com/en-us/windows/uwp/composition/using-the-visual-layer-with-wpf) and [dispatcher queue lifetime requirements](https://learn.microsoft.com/en-us/windows/win32/api/dispatcherqueue/nf-dispatcherqueue-createdispatcherqueuecontroller).
