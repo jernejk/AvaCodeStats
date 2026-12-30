@@ -15,12 +15,47 @@ internal static class Measurements
     static extern bool QueryProcessCycleTime(nint process, out ulong cycles);
 
     record Sample(string Point, double WallMs, double CpuMs, long PrivateBytes, long AllocatedBytes,
-        int Handles, uint User, uint Gdi);
+        int Handles, uint User, uint Gdi, int Workers, int Gen2, double PauseMs, int DisposedSources);
 
     public static bool CanMeasure(string fixture) => fixture != "still" && Fixtures.Names.Contains(fixture);
 
+    // Separate native construction from WPF hosts, GPU counter discovery and
+    // visual readback. A commit is possible even when presentation is suspended.
+    public static async Task BuildsAsync(string fixture, bool shared)
+    {
+        IsolatedDesktop.RequireInactive();
+        using var power = new DisplayPower();
+        await power.WaitAsync();
+        string display = power.State, source = Program.PowerMode();
+        var scene = Fixtures.Create(fixture);
+        const int count = 24;
+        using var process = Process.GetCurrentProcess();
+        var cpu = process.TotalProcessorTime;
+        var pause = GC.GetTotalPauseDuration();
+        int young = GC.CollectionCount(0), full = GC.CollectionCount(2);
+        long bytes = GC.GetTotalAllocatedBytes(precise: true);
+        for (int i = 0; i < count; i++)
+        {
+            await using var renderer = new CompositionRenderer(shared: shared);
+            using var surface = renderer.Offscreen(1);
+            await renderer.DrawAsync(scene).WaitAsync(TimeSpan.FromSeconds(3));
+            if (renderer.LayerCount != scene.Layers.Length) throw new InvalidOperationException("Missing layers.");
+        }
+        await Task.Delay(500);
+        long allocated = GC.GetTotalAllocatedBytes(precise: true) - bytes;
+        int gen0 = GC.CollectionCount(0) - young, gen2 = GC.CollectionCount(2) - full;
+        double pauseMs = (GC.GetTotalPauseDuration() - pause).TotalMilliseconds;
+        double cpuMs = (process.TotalProcessorTime - cpu).TotalMilliseconds;
+        IsolatedDesktop.RequireInactive();
+        Console.WriteLine(JsonSerializer.Serialize(new
+        {
+            fixture, shared, count, allocated, gen0, gen2, pauseMs, cpuMs, display, source,
+            stable = display == power.State && source == Program.PowerMode() && power.Changes == 0 && power.PowerChanges == 0
+        }));
+    }
+
     public static async Task RunAsync(string mode, string path, string fixture,
-        bool trial = false, bool baseline = false)
+        bool trial = false, bool baseline = false, bool extended = false)
     {
         bool lifetime = mode == "lifetime";
         bool cancel = lifetime || mode is "cancel" or "cancel-isolated";
@@ -33,14 +68,22 @@ internal static class Measurements
         };
         var windows = new List<PlaybackSignals>();
         var engines = new List<object>();
-        var source = trial ? Program.PowerMode() : null;
+        using var power = trial || lifetime ? new DisplayPower() : null;
+        if (power != null) await power.WaitAsync();
+        var conditions = trial ? TrialConditions.Read(power!) : null;
+        bool dedicated = trial && display == Display.Window;
+        if (dedicated) conditions!.RequireReady();
+        string? startDisplay = power?.State;
+        var source = power != null ? Program.PowerMode() : null;
         var scene = Fixtures.Create(fixture);
         using var process = Process.GetCurrentProcess();
         var samples = new List<Sample>();
         var actual = new List<string>();
         var clock = Stopwatch.StartNew();
+        var playStarts = new List<long>();
         const int burst = 12;
-        int count = lifetime ? 5 * burst : cancel ? (display == Display.Isolated ? burst : 100) : 2;
+        int groups = extended ? 12 : 5;
+        int count = lifetime ? groups * burst : cancel ? (display == Display.Isolated ? burst : 100) : 2;
         var owners = lifetime ? new List<WeakReference>() : null;
 
         async Task<ulong?> IdleAsync()
@@ -63,7 +106,9 @@ internal static class Measurements
             samples.Add(new(point, Math.Round(clock.Elapsed.TotalMilliseconds, 3),
                 process.TotalProcessorTime.TotalMilliseconds, process.PrivateMemorySize64,
                 GC.GetTotalAllocatedBytes(precise: true), process.HandleCount,
-                GetGuiResources(process.Handle, 1), GetGuiResources(process.Handle, 0)));
+                GetGuiResources(process.Handle, 1), GetGuiResources(process.Handle, 0),
+                ThreadPool.ThreadCount, GC.CollectionCount(2), GC.GetTotalPauseDuration().TotalMilliseconds,
+                windows.Count(w => w.SourceDisposed)));
         }
 
         // Resolve the process counters before the first idle interval.
@@ -76,7 +121,8 @@ internal static class Measurements
         bool interrupted = false;
         for (int i = 1; i <= count; i++)
         {
-            await using var counters = trial ? new GpuCounters() : null;
+            if (dedicated) TrialConditions.Read(power!).RequireReady();
+            await using var counters = trial && path != "disabled" ? new GpuCounters() : null;
             bool checkpoint = lifetime ? i == 1 || i % burst == 0 :
                 display == Display.Isolated || !cancel || i is 1 or 10 or 50 or 100;
             void Ready(string effective)
@@ -96,6 +142,7 @@ internal static class Measurements
                 }
             }
 
+            if (trial) playStarts.Add(Stopwatch.GetTimestamp());
             if (path == "disabled")
             {
                 Ready("disabled");
@@ -107,6 +154,7 @@ internal static class Measurements
                 PlaybackSignals? signals = null;
                 if (display != Display.Hidden) windows.Add(signals = new(counters));
                 await Program.PlayAsync(scene, path, display, Ready, Stopped, cancel, signals, baseline, owners);
+                signals?.CheckClosed();
             }
             if (checkpoint) SampleNow($"closed{i}");
             if (cancel)
@@ -139,6 +187,11 @@ internal static class Measurements
             idleCyclesLate = await IdleAsync();
             SampleNow("afterLateIdle");
         }
+        if (extended)
+        {
+            await Task.Delay(10000);
+            SampleNow("beforeCollection");
+        }
         if (cancel)
         {
             // Keep the STA pumping for native finalizers. Separate this diagnostic from normal idle.
@@ -151,12 +204,18 @@ internal static class Measurements
             await Task.Delay(500);
             SampleNow("afterForcedCollection");
         }
+        bool complete = actual.Count == count && (cancel || !interrupted) &&
+            windows.All(w => w.Shown && w.Closed && w.SourceDisposed && w.WindowGone && w.ContentMs.HasValue && !w.TimedOut);
+        var endConditions = trial ? TrialConditions.Read(power!) : null;
+        bool eligible = dedicated && complete && conditions == endConditions && conditions!.Ready &&
+            actual.All(a => a == path) && windows.All(w => !w.DpiChanged && w.DpiScale > 0) &&
+            windows.Select(w => w.DpiScale).Distinct().Count() <= 1;
         Console.WriteLine(JsonSerializer.Serialize(new
         {
-            mode, path, fixture, trial, baseline, source, endSource = trial ? Program.PowerMode() : null,
-            engines, plays = actual.Count, effective = actual.Distinct(),
-            complete = actual.Count == count && (cancel || !interrupted) &&
-                windows.All(w => w.Shown && w.Closed && w.ContentMs.HasValue && !w.TimedOut),
+            mode, path, fixture, trial, baseline, extended, source, endSource = power != null ? Program.PowerMode() : null,
+            startDisplay, endDisplay = power?.State, displayChanges = power?.Changes,
+            conditions, endConditions, eligible, playStarts, qpcFrequency = Stopwatch.Frequency,
+            engines, plays = actual.Count, effective = actual.Distinct(), complete,
             windows, idleCyclesBefore, idleCyclesAfter, idleCyclesLate,
             observedWrappers = owners?.Count, survivorsAfterCollection = owners?.Count(o => o.IsAlive),
             samples

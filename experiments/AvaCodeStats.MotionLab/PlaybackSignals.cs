@@ -13,6 +13,10 @@ internal sealed class PlaybackSignals(GpuCounters? counters = null)
     [DllImport("user32.dll")]
     static extern bool IsWindowVisible(nint window);
 
+    [DllImport("user32.dll")]
+    static extern bool IsWindow(nint window);
+
+    nint shownHandle;
     readonly long start = Stopwatch.GetTimestamp();
     readonly TaskCompletionSource rendered = new(TaskCreationOptions.RunContinuationsAsynchronously);
     readonly TaskCompletionSource animation = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -21,6 +25,9 @@ internal sealed class PlaybackSignals(GpuCounters? counters = null)
     double ElapsedMs => Math.Round(Stopwatch.GetElapsedTime(start).TotalMilliseconds, 2);
     public bool Shown { get; private set; }
     public bool Closed { get; private set; }
+    public bool SourceDisposed { get; private set; }
+    public bool WindowGone { get; private set; }
+    public bool DpiChanged { get; private set; }
     public double DpiScale { get; private set; }
     public double? ContentMs { get; private set; }
     public double? AnimationMs { get; private set; }
@@ -28,6 +35,12 @@ internal sealed class PlaybackSignals(GpuCounters? counters = null)
 
     public void Observe(Window window)
     {
+        window.SourceInitialized += (_, _) =>
+        {
+            var source = HwndSource.FromHwnd(new WindowInteropHelper(window).Handle);
+            if (source != null) source.Disposed += (_, _) => SourceDisposed = true;
+        };
+        window.DpiChanged += (_, _) => DpiChanged = true;
         window.ContentRendered += (_, _) =>
         {
             if (ContentMs != null) return;
@@ -40,8 +53,17 @@ internal sealed class PlaybackSignals(GpuCounters? counters = null)
 
     public void CheckWindow(Window window)
     {
-        Shown = window.IsVisible && IsWindowVisible(new WindowInteropHelper(window).Handle);
+        shownHandle = new WindowInteropHelper(window).Handle;
+        Shown = window.IsVisible && IsWindowVisible(shownHandle);
         DpiScale = VisualTreeHelper.GetDpi(window).DpiScaleX;
+    }
+
+    // Source.Disposed precedes resource release. Check our own HWND again on
+    // the creating STA as soon as close returns, before starting another play.
+    public void CheckClosed()
+    {
+        WindowGone = shownHandle != 0 && !IsWindow(shownHandle);
+        shownHandle = 0;
     }
 
     // Every WPF timeline covers the full scene. Observe one rather than every property.

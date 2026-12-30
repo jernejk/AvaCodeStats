@@ -8,7 +8,7 @@ using WinRT;
 namespace AvaCodeStats.MotionLab;
 
 // One session belongs to the window's STA. WPF continues pumping messages through shutdown.
-internal sealed class CompositionRenderer(bool baseline = false) : IAsyncDisposable
+internal sealed class CompositionRenderer(bool baseline = false, bool shared = false) : IAsyncDisposable
 {
     [StructLayout(LayoutKind.Sequential)]
     struct QueueOptions
@@ -30,6 +30,22 @@ internal sealed class CompositionRenderer(bool baseline = false) : IAsyncDisposa
     DesktopWindowTarget? target;
     ContainerVisual? root;
     CompositionScopedBatch? batch;
+
+    // Optional build experiment. Only immutable resources are reused, never
+    // across compositors. Positions, keyframes and animated properties stay local.
+    readonly Dictionary<uint, CompositionColorBrush>? brushes = shared ? [] : null;
+    LinearEasingFunction? easing;
+
+    static Windows.UI.Color Color(uint v) =>
+        Windows.UI.Color.FromArgb((byte)(v >> 24), (byte)(v >> 16), (byte)(v >> 8), (byte)v);
+
+    CompositionColorBrush Solid(Compositor c, uint value)
+    {
+        if (brushes == null) return c.CreateColorBrush(Color(value));
+        if (!brushes.TryGetValue(value, out var brush))
+            brushes[value] = brush = c.CreateColorBrush(Color(value));
+        return brush;
+    }
 
     void Initialize()
     {
@@ -123,8 +139,6 @@ internal sealed class CompositionRenderer(bool baseline = false) : IAsyncDisposa
             }
             item.CenterPoint = center;
             item.RotationAngleInDegrees = m.Degrees;
-            static Windows.UI.Color Color(uint v) =>
-                Windows.UI.Color.FromArgb((byte)(v >> 24), (byte)(v >> 16), (byte)(v >> 8), (byte)v);
             if (m.Edge is uint edge)
             {
                 var gradient = c.CreateRadialGradientBrush();
@@ -138,9 +152,9 @@ internal sealed class CompositionRenderer(bool baseline = false) : IAsyncDisposa
             else if (m.Stroke > 0)
             {
                 item.StrokeThickness = m.Stroke;
-                item.StrokeBrush = c.CreateColorBrush(Color(m.Color));
+                item.StrokeBrush = Solid(c, m.Color);
             }
-            else item.FillBrush = c.CreateColorBrush(Color(m.Color));
+            else item.FillBrush = Solid(c, m.Color);
             ink.Shapes.Add(item);
         }
         node.Children.InsertAtTop(ink);
@@ -152,7 +166,7 @@ internal sealed class CompositionRenderer(bool baseline = false) : IAsyncDisposa
         node.Scale = new(first.Scale, first.Scale, 1);
         node.RotationAngleInDegrees = first.Degrees;
         node.Opacity = first.Opacity;
-        var linear = c.CreateLinearEasingFunction();
+        var linear = brushes == null ? c.CreateLinearEasingFunction() : easing ??= c.CreateLinearEasingFunction();
         void Start(string property, CompositionAnimation animation)
         {
             node.StartAnimation(property, animation);
@@ -206,6 +220,8 @@ internal sealed class CompositionRenderer(bool baseline = false) : IAsyncDisposa
             batch?.Dispose();
             root?.Dispose();
             target?.Dispose();
+            brushes?.Clear();
+            easing = null;
             compositor?.Dispose();
         }
         finally
