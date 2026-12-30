@@ -55,7 +55,7 @@ public sealed class GrokBotProvider(string account, string? dataDir) : IUsagePro
         while (reset <= now) { reset += week; used = 0; readAt = now; }
 
         var plan = JsonHelpers.Str(usage, "unifiedPlanName") ?? JsonHelpers.Str(usage, "grokPlanLabel");
-        return new UsageSnapshot(Id, account, "weekly", "Weekly", Math.Round(used, 2), 100, false,
+        return new UsageSnapshot(Id, account, "weekly", "Weekly total", Math.Round(used, 2), 100, false,
             reset - week, reset, readAt, plan is null ? null : $"Grok Bot {plan}");
     }
 

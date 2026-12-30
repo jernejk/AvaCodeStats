@@ -13,6 +13,7 @@ internal sealed class LimitItem(UsageSnapshot snapshot, PaceInfo pace, DateTimeO
     public UsageSnapshot Snapshot { get; } = snapshot;
     public PaceInfo Pace { get; } = pace;
     public SubscriptionKey Key => Snapshot.Key;
+    public ForecastRow? Forecast { get; set; }
     public object RowKey => Key;
 
     public string Provider => ProviderFactory.DisplayName(Snapshot.ProviderId);

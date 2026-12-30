@@ -17,41 +17,18 @@ public partial class AnalyticsPage : UserControl, IPage
     private readonly AppHost _host;
     private readonly string _mode;
     private string _range = "30d";
-    private Request? _request;
-    private CancellationTokenSource? _loading;
-    private readonly ReportCache _reports;
+    private ReportReader.Request? _request;
     private TokenReport? _report;
     private TimeSpan _bucket;
     private Palette? _palette;
 
-    /// <summary>What the page last read. The same again would read the same events.</summary>
-    internal sealed record Request(DateTimeOffset From, DateTimeOffset To, TimeSpan Bucket, TimeZoneInfo Zone,
-        string Sources, List<ModelPrice> Pricing, long Revision);
-
-    /// <summary>Shared by Cost and Tokens on the dispatcher. A sliding 24-hour window never repeats.</summary>
-    internal sealed class ReportCache
-    {
-        private readonly List<(Request Key, TokenReport Report)> _daily = [];
-
-        public TokenReport? Get(Request key) => _daily.FirstOrDefault(entry => entry.Key == key).Report;
-
-        public void Add(Request key, TokenReport report)
-        {
-            if (key.Bucket != TimeSpan.FromDays(1)) return;
-            _daily.RemoveAll(entry => entry.Key.Revision < key.Revision || entry.Key == key);
-            if (_daily.Count >= 6) _daily.RemoveAt(0);
-            _daily.Add((key, report));
-        }
-    }
-
-    internal AnalyticsPage(AppHost host, string mode, ReportCache? reports = null)
+    internal AnalyticsPage(AppHost host, string mode)
     {
         _host = host;
         _mode = mode;
-        _reports = reports ?? new ReportCache();
         InitializeComponent();
         Range30.IsChecked = true;
-        Unloaded += (_, _) => CancelLoad();
+        Unloaded += (_, _) => ReleaseReport();
         Intro.Text = IsCost
             ? "Claude Code, Codex, GitHub Copilot and Antigravity, read from their logs on this PC.\nCost is an API list-price estimate of the same usage."
             : "Claude Code, Codex, GitHub Copilot and Antigravity, read from their logs on this PC.";
@@ -59,6 +36,7 @@ public partial class AnalyticsPage : UserControl, IPage
         if (!IsCost)
         {
             SpeedCard.Visibility = Visibility.Collapsed;
+            Leverage.Visibility = Visibility.Collapsed;
             SpeedColumn.Width = new GridLength(0);
         }
     }
@@ -78,73 +56,58 @@ public partial class AnalyticsPage : UserControl, IPage
         if (IsLoaded) FillRows();
     }
 
-    private void CancelLoad()
+    private void ReleaseReport()
     {
-        if (_loading is null) return;
-        _loading.Cancel();
-        _loading = null;
+        _request?.Release();
         _request = null;
     }
 
-    public async void Refresh()
+    internal Task Ready { get; private set; } = Task.CompletedTask;
+    public void Refresh()
     {
-        Request? request = null;
-        CancellationTokenSource? loading = null;
-        try
+        var settings = _host.Settings;
+        var nothing = _host.NothingStarred(settings.ActiveProfile);
+        Empty.Text = nothing;
+        foreach (UIElement part in Parts.Children)
+            part.Visibility = (part == Empty) == (nothing is not null) ? Visibility.Visible : Visibility.Collapsed;
+        if (nothing != null) { ReleaseReport(); return; }
+        var request = _host.Reports.Read(settings, _range, _request);
+        if (_request == request)
         {
-            if (_palette != ThemeService.Current) Render(); // a new theme only needs what is already here drawn again
-            var settings = _host.Settings;
-            var nothing = _host.NothingStarred(settings.ActiveProfile);
-            Empty.Text = nothing;
-            foreach (UIElement part in Parts.Children) part.Visibility = (part == Empty) == (nothing is not null) ? Visibility.Visible : Visibility.Collapsed;
-            if (nothing is not null)
-            {
-                CancelLoad();
-                return;
-            }
-            var tokens = _host.Collector.Tokens;
-            var sources = settings.ActiveSources();
-            var (from, to, bucket) = Window(_range);
-            var sourceKey = System.Text.Json.JsonSerializer.Serialize(sources.Order(StringComparer.Ordinal));
-            request = new Request(from, to, bucket, TimeZoneInfo.Local, sourceKey, settings.Pricing, tokens.Revision);
-            if (request == _request) return;
-            CancelLoad();
-            _request = request;
-            var report = _reports.Get(request);
-            if (report is null)
-            {
-                _loading = loading = new CancellationTokenSource();
-                var ct = loading.Token;
-                var prices = new PriceTable(settings.Pricing);
-                report = await Task.Run(() =>
-                    TokenReport.Build(tokens.ReadEvents(from, to, sources, ct), prices, from, to, bucket, request.Zone), ct);
-                if (ct.IsCancellationRequested) return;
-                _reports.Add(request, report);
-            }
-            _report = report;
-            _bucket = bucket;
-            Render();
+            if (!Ready.IsCompleted) { Results.Visibility = Visibility.Collapsed; return; }
+            if (_palette != ThemeService.Current) Render();
+            if (IsCost && request.Work.IsCompletedSuccessfully) Leverage.Show(settings, request.Work.Result);
+            return;
         }
-        catch (OperationCanceledException) when (loading?.IsCancellationRequested == true) { }
-        catch (Exception ex)
-        {
-            if (ReferenceEquals(request, _request)) _request = null; // read again on the next refresh
-            CrashLog.Write(ex);
-        }
-        finally
-        {
-            if (_loading == loading) _loading = null;
-            loading?.Dispose();
-        }
+        _request = request;
+        Ready = ReadAsync(request);
     }
 
-    private static (DateTimeOffset from, DateTimeOffset to, TimeSpan bucket) Window(string range)
+    private async Task ReadAsync(ReportReader.Request request)
     {
-        var now = DateTimeOffset.Now;
-        if (range == "24h") return (now.AddHours(-24), now.AddMinutes(1), TimeSpan.FromHours(1));
-        var days = range switch { "7d" => 7, "90d" => 90, _ => 30 };
-        // To the end of today, so that the page asks for the same all day.
-        return (new DateTimeOffset(now.Date.AddDays(-(days - 1)), now.Offset), new DateTimeOffset(now.Date.AddDays(1)), TimeSpan.FromDays(1));
+        if (!request.Work.IsCompleted)
+        {
+            LoadStatus.Text = "Loading local activity…";
+            Results.Visibility = Visibility.Collapsed;
+        }
+        try
+        {
+            var result = await request.Work;
+            if (request != _request) return;
+            _report = result.Report;
+            _bucket = result.Bucket;
+            Render();
+            if (IsCost) Leverage.Show(_host.Settings, result);
+            LoadStatus.Text = _report.Totals.Total == 0 ? "No local activity in this range." : "Local activity ready";
+            Results.Visibility = Visibility.Visible;
+        }
+        catch (Exception)
+        {
+            if (request != _request) return;
+            ReleaseReport();
+            LoadStatus.Text = "Local activity unavailable. Refresh to retry.";
+            Results.Visibility = Visibility.Collapsed;
+        }
     }
 
     private sealed record ProviderRow(string Name, string Sessions, string Value, string Detail, Brush Dot);
@@ -165,7 +128,8 @@ public partial class AnalyticsPage : UserControl, IPage
         var total = Math.Max(1e-9, Value(rep.Totals));
 
         Total.Text = Show(Value(rep.Totals));
-        Sub.Text = Fmt.Count(rep.Sessions, "session") + (IsCost ? " · API estimate" : $" · {Fmt.Money(rep.Totals.Cost.Total)} at API prices");
+        Sub.Text = IsCost ? $"Estimated API cost · {Fmt.Count(rep.Sessions, "session")}"
+            : $"{Fmt.Tokens(rep.Totals.Uncached)} uncached incl. output · {Fmt.Count(rep.Sessions, "session")}\n{Fmt.Money(rep.Totals.Cost.Total)} at API prices";
         Unpriced.Text = IsCost && rep.UnpricedModels.Count > 0
             ? $"{string.Join(", ", rep.UnpricedModels)} {(rep.UnpricedModels.Count == 1 ? "has" : "have")} no price yet, so {(rep.UnpricedModels.Count == 1 ? "it counts" : "they count")} as $0. Add prices under \"pricing\" in the settings file."
             : "";
@@ -181,11 +145,12 @@ public partial class AnalyticsPage : UserControl, IPage
         InPlace.SetItems(Totals, new[]
         {
             new Stat("Processed tokens", Fmt.Tokens(t.Total)), new Stat("Cached input", Fmt.Tokens(t.CacheRead)),
-            new Stat("Cache writes", Fmt.Tokens(t.CacheWrite)), new Stat("Uncached input", Fmt.Tokens(t.Input)),
+            new Stat("Cache writes", Fmt.Tokens(t.CacheWrite)), new Stat("Other input", Fmt.Tokens(t.Input)),
             new Stat("Output", Fmt.Tokens(t.Output)), new Stat("Cache savings", Fmt.Money(t.Cost.CacheSavings)),
         });
 
         TypeTitle.Text = IsCost ? "Cost by type" : "Tokens by type";
+        DrawMix(t);
         var shades = p.TypeShades;
         var types = IsCost
             ? new[] { ("Input", t.Cost.Input), ("Cache read", t.Cost.CacheRead), ("Cache write", t.Cost.CacheWrite), ("Output", t.Cost.Output) }
@@ -203,6 +168,34 @@ public partial class AnalyticsPage : UserControl, IPage
 
         DrawChart(rep);
         FillRows();
+    }
+
+    private void DrawMix(TokenTotals t)
+    {
+        var mix = t.Composition(IsCost);
+        var dark = ThemeService.Current.IsDark;
+        var parts = new[]
+        {
+            ("Uncached input", mix.Fresh, dark ? "#79AAFF" : "#386FE0"),
+            ("Cached input", mix.Cached, dark ? "#42DCBD" : "#00866D"),
+            ("Output", mix.Output, dark ? "#BC99FF" : "#8054C4"),
+        };
+        var total = Value(t);
+        var entries = parts.Select(x => new LegendEntry(x.Item1,
+            Show(x.Item2) + (total > 0 ? $"  ·  {x.Item2 / total:P1}" : ""),
+            ThemeService.Brush((Color)ColorConverter.ConvertFromString(x.Item3)))).ToList();
+        MixTitle.Text = IsCost ? "Estimated cost by type" : "Processed tokens";
+        InPlace.SetItems(MixParts, entries);
+        Mix.SetParts(parts.Select((x, i) => (x.Item2, entries[i].Swatch)).ToList(),
+            MixTitle.Text + ". " + string.Join(", ", entries.Select(x => x.Label + " " + x.Value)));
+        var baseline = t.Cost.WithoutCacheHits;
+        var ratio = IsCost ? (baseline > 0 ? t.Cost.CacheSavings / baseline : (double?)null) : t.HitRate;
+        CenterValue.Text = ratio is { } r ? $"{r:P0}" : "–";
+        CenterLabel.Text = IsCost ? "saved" : "hit rate";
+        Baseline.Text = IsCost ? $"{Fmt.Money(baseline)} without cache hits" : $"{Fmt.Tokens(t.Uncached)} uncached tokens";
+        MixNote.Text = IsCost
+            ? $"{Fmt.Money(t.Cost.CacheSavings)} saved by cache reads at API prices. Uncached input includes writes."
+            : "Uncached includes new input, cache writes and output. Hit rate is the cached share of all input.";
     }
 
     private void DrawChart(TokenReport rep)

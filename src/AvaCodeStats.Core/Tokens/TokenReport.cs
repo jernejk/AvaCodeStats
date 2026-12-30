@@ -5,6 +5,10 @@ public sealed record TokenTotals(long Input, long CacheRead, long CacheWrite, lo
     public long Total => Input + CacheRead + CacheWrite + Output;
     public long CachedInput => CacheRead;
     public long UncachedInput => Input + CacheWrite;
+    public long Uncached => UncachedInput + Output;
+    public double? HitRate => UncachedInput + CachedInput > 0 ? (double)CachedInput / (UncachedInput + CachedInput) : null;
+    public (double Fresh, double Cached, double Output) Composition(bool cost) => cost
+        ? (Cost.Input + Cost.CacheWrite, Cost.CacheRead, Cost.Output) : (UncachedInput, CachedInput, Output);
 
     public static TokenTotals Zero { get; } = new(0, 0, 0, 0, CostParts.Zero);
 }
@@ -19,6 +23,7 @@ public sealed class TokenReport
     public required TokenTotals Totals { get; init; }
     public required int Sessions { get; init; }
     public required IReadOnlyList<GroupTotals> ByProvider { get; init; }
+    public IReadOnlyDictionary<string, CostParts> CostBySource { get; init; } = new Dictionary<string, CostParts>();
     public required IReadOnlyList<GroupTotals> ByModel { get; init; }
     public required IReadOnlyList<Bucket> Buckets { get; init; }
     public required CostParts StandardSpeed { get; init; }
@@ -35,6 +40,7 @@ public sealed class TokenReport
         var sessions = new HashSet<(string Source, string Session)>();
         var providerOf = new Dictionary<string, string>();
         var byProvider = new Dictionary<string, Sum>();
+        var bySource = new Dictionary<string, Sum>();
         // Per tool and model: the same model used from two tools (Codex and Copilot) is two rows.
         var byModel = new Dictionary<(string Provider, string Model), Sum>();
         var buckets = new SortedDictionary<DateTimeOffset, Dictionary<string, Sum>>();
@@ -55,6 +61,7 @@ public sealed class TokenReport
 
             if (!providerOf.TryGetValue(e.Source, out var provider)) providerOf[e.Source] = provider = e.ProviderId;
             For(byProvider, provider).Add(e, c, e.SessionId);
+            For(bySource, e.Source).Add(e, c);
             For(byModel, (provider, e.Model)).Add(e, c, e.SessionId);
 
             // Time zones are whole quarter hours from UTC and change on one, so a quarter hour is always in one bucket.
@@ -71,6 +78,7 @@ public sealed class TokenReport
         {
             Totals = totals.Totals,
             Sessions = sessions.Count,
+            CostBySource = bySource.ToDictionary(kv => kv.Key, kv => kv.Value.Totals.Cost),
             ByProvider = byProvider.Select(kv => new GroupTotals(kv.Key, kv.Key, kv.Value.Sessions, kv.Value.Totals))
                 .OrderByDescending(g => g.Totals.Cost.Total).ThenByDescending(g => g.Totals.Total).ToList(),
             ByModel = byModel.Select(kv => new GroupTotals(kv.Key.Model, kv.Key.Provider, kv.Value.Sessions, kv.Value.Totals))
@@ -124,7 +132,7 @@ public sealed class TokenReport
         var aligned = bucket >= TimeSpan.FromDays(1)
             ? new DateTime(local.Year, local.Month, local.Day)
             : new DateTime(local.Year, local.Month, local.Day, local.Hour, 0, 0);
-        return new DateTimeOffset(aligned, zone.GetUtcOffset(aligned)).ToUniversalTime();
+        return new DateTimeOffset(aligned, bucket < TimeSpan.FromDays(1) ? local.Offset : zone.GetUtcOffset(aligned)).ToUniversalTime();
     }
 
     private static DateTimeOffset Next(DateTimeOffset bucketStartUtc, TimeSpan bucket, TimeZoneInfo zone) =>

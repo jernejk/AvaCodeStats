@@ -91,6 +91,27 @@ public sealed class UsageStore
         return true;
     }
 
+    // Read-only cursor over the append-only sample table. Includes backfills and writes from other connections.
+    internal (long Cursor, Dictionary<SubscriptionKey, DateTimeOffset> Changes) ChangesSince(long cursor)
+    {
+        using var c = Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT IFNULL(MAX(id), 0) FROM samples;";
+        var latest = (long)cmd.ExecuteScalar()!;
+        var changes = new Dictionary<SubscriptionKey, DateTimeOffset>();
+        if (cursor < 0 || cursor >= latest) return (latest, changes);
+        cmd.CommandText = """
+            SELECT provider, account, metric, MIN(ts_utc) FROM samples
+            WHERE id > $cursor AND id <= $latest GROUP BY provider, account, metric;
+            """;
+        cmd.Parameters.AddWithValue("$cursor", cursor);
+        cmd.Parameters.AddWithValue("$latest", latest);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+            changes[new(reader.GetString(0), reader.GetString(1), reader.GetString(2))] = ParseIso(reader.GetString(3));
+        return (latest, changes);
+    }
+
     public UsageSnapshot? GetLatest(SubscriptionKey key)
     {
         using var c = Open();

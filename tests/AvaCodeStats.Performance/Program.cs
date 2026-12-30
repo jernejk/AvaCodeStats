@@ -222,8 +222,24 @@ internal static class Program
 
     private static async Task VerifySwitching(Window window, AppHost host)
     {
-        var reports = new AnalyticsPage.ReportCache();
-        var page = new AnalyticsPage(host, AnalyticsPage.TokensMode, reports);
+        // Stay on the dispatcher until both consumers release the same in-flight query.
+        var reader = new ReportReader(host.Collector.Tokens);
+        var first = reader.Read(host.Settings, "30d");
+        first = reader.Read(host.Settings, "30d", first);
+        var shared = reader.Read(host.Settings, "30d");
+        if (first != shared) throw new InvalidDataException("Duplicate range read");
+        first.Release();
+        if (!shared.Reusable) throw new InvalidDataException("Cancelled another view's read");
+        shared.Release();
+        if (shared.Reusable) throw new InvalidDataException("Superseded read still cached");
+        try { await shared.Work; }
+        catch (OperationCanceledException) { }
+        var retry = reader.Read(host.Settings, "30d");
+        if (retry == shared || (await retry.Work).Report.Totals.Total <= 0 || reader.Loads != 2)
+            throw new InvalidDataException("Cancelled report not reloaded");
+        retry.Release();
+
+        var page = new AnalyticsPage(host, AnalyticsPage.TokensMode);
         window.Content = page;
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
         var ranges = ((Panel)page.Range30.Parent).Children.OfType<RadioButton>();
@@ -259,7 +275,7 @@ internal static class Program
         previous = page.Chart.Model;
         Select("7d");
         if (page.Chart.Model == previous || Total() != total + 1) throw new InvalidDataException("Lost cached report");
-        var cost = new AnalyticsPage(host, AnalyticsPage.CostMode, reports);
+        var cost = new AnalyticsPage(host, AnalyticsPage.CostMode);
         window.Content = cost;
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
         var costRanges = ((Panel)cost.Range30.Parent).Children.OfType<RadioButton>();
@@ -280,6 +296,16 @@ internal static class Program
             var model = overview.OvChart.Model!;
             if (model.Series.Count != 12 || model.XMax - model.XMin is < 5 or > 8)
                 throw new InvalidDataException("Superseded range");
+            overview.SetRange("90d");
+            window.Content = null;
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            window.Content = overview;
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            overview.Refresh();
+            await overview.Drawing;
+            var resumed = overview.OvChart.Model!;
+            if (resumed.XMax - resumed.XMin < 88 || !overview.HistoryStatus.Text.StartsWith("History ready"))
+                throw new InvalidDataException("History failed to resume after navigation");
         }
         Console.WriteLine("Rapid switches, profile isolation, token revision and shared reports passed");
 

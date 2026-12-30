@@ -252,6 +252,29 @@ public sealed class AntigravityLogTests : IDisposable
     }
 
     [Fact]
+    public void Closed_wal_database_does_not_acquire_sidecars_and_live_wal_is_visible()
+    {
+        var path = Database("test #1.db");
+        using (var live = new SqliteConnection($"Data Source={path};Pooling=False"))
+        {
+            live.Open();
+            using var cmd = live.CreateCommand();
+            cmd.CommandText = "PRAGMA journal_mode=WAL";
+            Assert.Equal("wal", cmd.ExecuteScalar());
+            cmd.CommandText = "SELECT count(*) FROM steps";
+            cmd.ExecuteScalar();
+            foreach (var (idx, blob) in Steps.Take(2)) Insert(path, "steps", idx, blob);
+            Insert(path, "gen_metadata", 0, Generations[0].Item2);
+            Assert.True(File.Exists(path + "-wal"));
+            Assert.Single(AntigravityLogs.Read(path, Changed).Events);
+        }
+        Assert.False(File.Exists(path + "-wal"));
+        Assert.Single(AntigravityLogs.Read(path, Changed).Events);
+        Assert.False(File.Exists(path + "-wal"));
+        Assert.False(File.Exists(path + "-shm"));
+    }
+
+    [Fact]
     public void Conversation_databases_are_read_again_only_after_they_change()
     {
         var conversation = Database("0253f01c-33cd-4b43-8f65-c34d8c3923cc.db");

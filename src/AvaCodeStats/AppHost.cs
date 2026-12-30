@@ -4,6 +4,8 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Threading;
 using AvaCodeStats.Core;
+using AvaCodeStats.Core.News;
+using AvaCodeStats.Core.Providers.Codex;
 using AvaCodeStats.Core.Providers.Antigravity;
 using AvaCodeStats.Core.Providers.GitHubCopilot;
 using AvaCodeStats.Core.Storage;
@@ -25,16 +27,31 @@ internal sealed class AppHost : IDisposable
     private SummaryPopup? _summary;
     private DateTime _summaryHiddenAt;
 
-    public AppSettings Settings { get; private set; } = AppSettings.Load();
+    private readonly PublicNews _public = new(Path.Combine(AppSettings.DataDirectory, "public-news.json"));
+    private CancellationTokenSource? _refreshNews;
+    private NewsOptions _requested;
+    private NewsView _news = NewsView.Empty;
+    private readonly ResetObservations _observations = new();
+    private readonly HashSet<SubscriptionKey> _checkedHistory = [];
+    private IReadOnlyList<UsageSnapshot>? _sampleReadings;
+    public AppSettings Settings { get; private set; }
     public UsageCollector Collector { get; }
+    public ReportReader Reports { get; }
+    public ResetHistory Resets { get; }
 
     /// <summary>New data, a settings change, or the minute tick (countdowns and pace move with time).</summary>
     public event Action? Changed;
 
-    public AppHost()
+    public AppHost() : this(AppSettings.Load(), AppSettings.DatabasePath) { }
+
+    internal AppHost(AppSettings settings, string database)
     {
-        Collector = new UsageCollector(new UsageStore(AppSettings.DatabasePath), new TokenStore(AppSettings.DatabasePath));
+        Settings = settings;
+        Collector = new UsageCollector(new UsageStore(database), new TokenStore(database));
         Collector.LoadFromHistory();
+        _observations.Observe(Collector.Latest.Values);
+        Reports = new(Collector.Tokens);
+        Resets = new(Collector.Store);
         Collector.Updated += (_, _) => Application.Current?.Dispatcher.BeginInvoke(OnCollected); // null once the app has closed
     }
 
@@ -43,21 +60,82 @@ internal sealed class AppHost : IDisposable
         ThemeService.Initialise(Settings);
         _tray = new TrayIcon(this);
         _poll.Tick += async (_, _) => await RefreshAsync();
-        _tick.Tick += (_, _) => RaiseChanged();
+        _tick.Tick += (_, _) => { RefreshNews(); RaiseChanged(); };
         _tick.Start();
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
+        SystemEvents.TimeChanged += OnTimeChanged;
         SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
         _ = ApplySettingsAsync();
         PrepareSummary();
     }
 
     /// <summary>Screenshot mode: theme only. No tray, no polling, and settings are never written.</summary>
-    public void StartReadOnly()
+    public void StartReadOnly(NewsView? sample = null)
     {
         ReadOnly = true;
         Settings.ReadOnly = true;
-        Settings.CopilotSignedIn = CopilotLogs.SignedInLogin(CopilotLogs.DefaultHome);
+        if (sample != null)
+        {
+            _news = sample;
+            _sampleReadings = Collector.Latest.Values.ToList();
+        }
+        else Settings.CopilotSignedIn = CopilotLogs.SignedInLogin(CopilotLogs.DefaultHome);
         ThemeService.Initialise(Settings);
+    }
+
+    internal NewsView News(DateTimeOffset now) =>
+        _news.Filter(NewsOptions.From(Settings, now, Settings.ActiveProfile), now);
+
+    internal bool Superseded(UsageSnapshot item, ResetSignal signal) =>
+        (!ReadOnly && !_checkedHistory.Contains(item.Key)) || _observations.Superseded(item.Key, signal);
+
+    internal IReadOnlyList<UsageSnapshot> Confirmed(UsageSnapshot item)
+    {
+        if (item.ProviderId != CodexProvider.Id || !Settings.CodexLiveUsage ||
+            Collector.Errors.ContainsKey($"codex:{item.AccountId}")) return [];
+        return _sampleReadings ?? Collector.Providers.OfType<CodexProvider>()
+            .FirstOrDefault(p => p.AccountId == item.AccountId)?.Confirmed ?? [];
+    }
+
+    // Runs independently of account refreshes and never raises an account collection event.
+    internal async void RefreshNews(bool manual = false)
+    {
+        if (ReadOnly) return;
+        var now = DateTimeOffset.UtcNow;
+        var options = NewsOptions.From(Settings, now);
+        if (options == _requested && (_refreshNews != null || options == default)) return;
+        _refreshNews?.Cancel();
+        _requested = options;
+        using var request = _refreshNews = new CancellationTokenSource();
+        try
+        {
+            var next = await Task.Run(() => _public.RefreshAsync(options, now, request.Token, manual));
+            var restored = false;
+            if (next.Signal is { } signal && !request.IsCancellationRequested)
+            {
+                foreach (var s in Collector.Latest.Values.Where(s => !_checkedHistory.Contains(s.Key)
+                    && Settings.Shows(Profiles.Unified, s) && ResetScenario.Applicable(s, signal, now)))
+                {
+                    var history = await Task.Run(() => Collector.Store.GetSamples(s.Key, s.PeriodStartUtc, now.AddSeconds(1)));
+                    if (request.IsCancellationRequested) return;
+                    _observations.Restore(history);
+                    _checkedHistory.Add(s.Key);
+                    restored = true;
+                }
+            }
+            if (request.IsCancellationRequested || (!restored && _news.Signal == next.Signal && _news.Items.SequenceEqual(next.Items)
+                && _news.Posts.SequenceEqual(next.Posts) && _news.Checks.SequenceEqual(next.Checks))) return;
+            _news = next;
+            if (_main?.CurrentPage is LimitsPage or BurnPage or ResetsPage or NewsPage) _main.CurrentPage.Refresh();
+        }
+        catch (OperationCanceledException) { }
+        catch (Microsoft.Data.Sqlite.SqliteException)
+        {
+            // A busy history store cannot confirm whether the announcement still applies.
+            _news = _news with { Signal = null };
+            if (_main?.CurrentPage is LimitsPage or BurnPage or ResetsPage or NewsPage) _main.CurrentPage.Refresh();
+        }
+        finally { if (_refreshNews == request) _refreshNews = null; }
     }
 
     /// <summary>Settings edits stay in memory (screenshot mode).</summary>
@@ -65,7 +143,14 @@ internal sealed class AppHost : IDisposable
 
     internal MainWindow? Dashboard => _main;
 
-    public Task RefreshAsync() => ReadOnly ? Task.CompletedTask : Collector.CollectAsync();
+    public async Task RefreshAsync()
+    {
+        if (ReadOnly) return;
+        var reading = Collector.CollectAsync();
+        _main?.UpdateStatus();
+        try { await reading; }
+        finally { _main?.UpdateStatus(); }
+    }
 
     /// <summary>What went wrong when the subscriptions tracked in a profile were last read.</summary>
     public IReadOnlyList<string> Errors(string profile) =>
@@ -97,8 +182,9 @@ internal sealed class AppHost : IDisposable
     public void SaveSettings(bool providersChanged = false, bool themeChanged = false)
     {
         Settings.Save();
+        RefreshNews();
         if (themeChanged) ThemeService.Apply(Settings); // everything that listens to Changed listens to the theme's too
-        if (providersChanged) _ = ApplySettingsAsync();
+        if (providersChanged && !ReadOnly) _ = ApplySettingsAsync();
         else if (!themeChanged) RaiseChanged();
     }
 
@@ -141,6 +227,7 @@ internal sealed class AppHost : IDisposable
             catch (NotSupportedException) { /* unknown provider in settings: skip */ }
         }
         Collector.Providers = providers;
+        RefreshNews();
 
         _poll.Interval = TimeSpan.FromMinutes(Math.Max(1, Settings.PollMinutes));
         _poll.Start();
@@ -150,6 +237,8 @@ internal sealed class AppHost : IDisposable
 
     private void OnCollected()
     {
+        _observations.Observe(Collector.Latest.Values);
+        if (_news.Signal != null) RefreshNews();
         var enabled = Settings.Subscriptions.Where(s => s.Enabled).Select(s => s.Source).ToHashSet();
         var alerts = AlertRules.Evaluate(
             Collector.Latest.Values.Where(s => enabled.Contains($"{s.ProviderId}:{s.AccountId}")),
@@ -232,10 +321,26 @@ internal sealed class AppHost : IDisposable
         Application.Current.Shutdown();
     }
 
+    private void OnTimeChanged(object? sender, EventArgs e) =>
+        Application.Current?.Dispatcher.BeginInvoke(() =>
+        {
+            TimeZoneInfo.ClearCachedData();
+            RefreshNews();
+            RaiseChanged();
+        });
+
     private async void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
     {
         if (e.Mode != PowerModes.Resume) return;
-        try { await RefreshAsync(); }
+        try
+        {
+            await Application.Current.Dispatcher.InvokeAsync(() =>
+            {
+                RefreshNews();
+                RaiseChanged();
+                return RefreshAsync();
+            }).Task.Unwrap();
+        }
         catch (Exception ex) { CrashLog.Write(ex); }
     }
 
@@ -250,10 +355,12 @@ internal sealed class AppHost : IDisposable
     public void Dispose()
     {
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        SystemEvents.TimeChanged -= OnTimeChanged;
         SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
         ThemeService.Shutdown();
         _poll.Stop();
         _tick.Stop();
+        _refreshNews?.Cancel();
         _tray?.Dispose();
     }
 }

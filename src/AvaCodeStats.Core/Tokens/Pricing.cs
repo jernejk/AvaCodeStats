@@ -34,6 +34,7 @@ public sealed record CostParts(double Input, double CacheRead, double CacheWrite
     double FastPremium = 0)
 {
     public double Total => Input + CacheRead + CacheWrite + Output;
+    public double WithoutCacheHits => Total + CacheSavings;
     public static CostParts Zero { get; } = new(0, 0, 0, 0, 0, true);
 
     public static CostParts operator +(CostParts a, CostParts b) =>
