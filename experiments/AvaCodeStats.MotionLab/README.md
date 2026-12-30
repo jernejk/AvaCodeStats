@@ -2,6 +2,14 @@
 
 **Experimental · disabled by default.** This standalone .NET 10 harness lives outside the AvaCodeStats solution. Running the tray app never starts it. The lab has no project reference to the app, providers or data stores. It uses synthetic artwork, labels and usage values throughout.
 
+## Inspect cleanup and scene construction
+
+[![The same orbit announcement with motion and with a still fallback](../../docs/motion/lifetime.gif)](../../docs/motion/lifetime.mp4?raw=true)
+
+**[Watch the comparison · 18.4 seconds](../../docs/motion/lifetime.mp4?raw=true)** · [Phase 5 results and hardware protocol](Validation.md) · [Cleanup data](Lifetime.csv) · [Scene builds](Builds.csv)
+
+The silent video combines off-screen WPF replays with measured Windows data. It shows the fallback, six processes closing windows in bursts and the cost of building the robot lineup. The display stayed off during the measurements.
+
 ## Inspect native edges
 
 [![Measured edge coverage at three scales, beside the WPF chart replay](../../docs/motion/coverage.gif)](../../docs/motion/coverage.mp4?raw=true)
@@ -77,6 +85,7 @@ Each preview opens one normal window, plays once and closes automatically. Close
 Build once as above. These commands run at idle priority on a separate, inactive Win32 desktop. They never switch the input desktop. `pixels` and `cadence` require a hardware D3D11 device and working visual capture. They target only the lab's own detached visual tree. No screen, window or cursor is captured.
 
 ```powershell
+dotnet run --configuration Release --no-build -- --experimental preflight
 dotnet run --configuration Release --no-build -- --experimental pixels baseline
 dotnet run --configuration Release --no-build -- --experimental pixels
 dotnet run --configuration Release --no-build -- --experimental cadence orbit
@@ -84,11 +93,14 @@ dotnet run --configuration Release --no-build -- --experimental trial isolated c
 dotnet run --configuration Release --no-build -- --experimental lifetime isolated composition orbit
 ```
 
+- `preflight` reads session display power, power source, saver, remote session status and animation preferences without changing them. Check `conditions.Ready` before scheduling a display trial. This cannot tell whether a desktop has been reserved for testing. Both `pixels` and `cadence` reject an off, dim, unknown or changing display. Discard all output after a nonzero exit.
 - `pixels` prints one JSON object per pose and scale. Require exit code zero and 54 rows. A blank image, invalid orbit control or failed capture invalidates the run. The soft edge candidate also checks coverage and color error. See [how to read the samples](NativePlayback.md#pixel-checks).
 - `cadence` accepts any moving fixture. It reports visual capture timestamps as gaps, with no bitmap readback. Both detached probes deliberately draw the requested fixture even when a visible preview would use the still fallback.
-- `trial` adds process GPU counters and power source to a two-play measurement. Use `composition`, `still` or `wpf` with the same fixture. Reject interrupted runs, wrong renderers and partial counters. Check the sample interval before using a value. Only on a dedicated test desktop, substitute `window` for `isolated` to show the windows on the active display.
+- `trial` adds process GPU counters and power source to a two-play measurement. Use `composition`, `still`, `wpf` or the windowless `disabled` control with the same fixture. Reject interrupted runs, wrong renderers and partial counters. Check the sample interval before using a value. Only on a dedicated test desktop, substitute `window` for `isolated` to show the windows on the active display.
 - Append `baseline` to `pixels`, `cadence <fixture>` or `trial <mode> composition <fixture>` for the original inherited borders. Omit it for soft borders.
-- `lifetime` supports only `isolated`. It closes five groups of 12 windows in one process and tracks weak references after a diagnostic collection. Use `still` as a control. The timeout is 90 seconds.
+- `lifetime` supports only `isolated`. It closes five groups of 12 windows in one process and tracks weak references after a diagnostic collection. Use `still` as a control. The timeout is 90 seconds. Append `extended` for 12 groups of 12, a 21.5-second final rest before diagnostic collection and a 180-second timeout.
+- `builds <fixture>` commits 24 detached trees using fresh compositors at 100% scale. Append `shared` to test reusing unanimated solid brushes and linear easing within each renderer. `pixels shared` checks this candidate when a display is on. Ordinary playback uses the original resources.
+- [Invoke-DisplayBlock.ps1](Invoke-DisplayBlock.ps1) prints a plan by default. The [display protocol](Validation.md#dedicated-display-protocol) explains how to run one matched block on a reserved machine. Run [Test-DisplayBlock.ps1](Test-DisplayBlock.ps1) to check the ordering and validation logic offline.
 
 ## Measure the two renderers
 
@@ -110,7 +122,7 @@ dotnet run --configuration Release --no-build -- --experimental measure isolated
 
 This creates a separate Win32 desktop for one UI thread and checks that it is inactive before showing either window. It never switches desktops. A failure to establish isolation stops the command. Only accept reports with a successful process exit, `complete` set to true and a single `effective` path matching your request. A visible window style and animation callbacks cannot establish monitor presentation.
 
-For an early-close test, use `--experimental cancel isolated composition orbit`. Replace `composition` with `wpf` or `still` for comparison. Each closes 12 windows after their first WPF content callback and adds a second idle interval past the scene's nominal end. Isolated window measurements respect the animation policy. Isolated commands time out after 45 seconds, except for the longer lifetime test.
+For an early-close test, use `--experimental cancel isolated composition orbit`. Replace `composition` with `wpf` or `still` for comparison. Each closes 12 windows after their first WPF content callback and adds a second idle interval past the scene's nominal end. Isolated window measurements respect the animation policy. Isolated commands time out after 45 seconds, except for the longer lifetime tests.
 
 On a **dedicated test desktop only**, substitute `window` for `hidden` to show two normal previews. Check `effective` for a still fallback and `complete` for early closure. Discard interrupted or mixed runs. Only the explicit `preview`, `measure window` and `trial window` commands use normal priority.
 

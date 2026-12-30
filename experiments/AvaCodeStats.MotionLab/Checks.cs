@@ -57,6 +57,22 @@ internal static class Checks
         Console.WriteLine("PASS pixel coverage, premultiplied color and blank-image rejection");
     }
 
+    static void CheckTrialConditions()
+    {
+        var ac = new TrialConditions("on", "AC", "AC", false, false, true, 0, 0);
+        var dc = ac with { Supply = "battery", Line = "battery" };
+        Require(ac.Ready && dc.Ready, "A stable local session should be eligible.");
+        TrialConditions[] blocked =
+        [
+            ac with { Display = "off" }, ac with { Display = "dim" }, ac with { Display = "unknown" },
+            ac with { Supply = "unknown" }, ac with { Supply = "UPS" }, dc with { Line = "AC" },
+            dc with { Saving = true }, ac with { Saving = null }, ac with { Remote = true },
+            ac with { Animations = false }, ac with { DisplayChanges = 2 }, dc with { PowerChanges = 2 }
+        ];
+        Require(blocked.All(b => !b.Ready), "Invalid hardware trial accepted.");
+        Console.WriteLine("PASS AC and battery controls, 12 display and power exclusions");
+    }
+
     public static async Task RunAsync()
     {
         var elapsed = Stopwatch.StartNew();
@@ -67,6 +83,7 @@ internal static class Checks
         Require(rejected, "An unassigned thread must never pass the isolated desktop guard.");
         Console.WriteLine("PASS isolated desktop guard rejected the ordinary dispatcher");
         CheckCoverage();
+        CheckTrialConditions();
         OrbitChecks.Run();
         var window = new Window { Width = Scene.Width, Height = Scene.Height, ShowInTaskbar = false };
         try

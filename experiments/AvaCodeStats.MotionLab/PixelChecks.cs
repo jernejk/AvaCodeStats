@@ -49,15 +49,16 @@ internal static class PixelChecks
         return (Math.Round(100d * intersection / union, 2), Math.Round(255d * error / (3 * union), 2));
     }
 
-    public static async Task RunAsync(bool baseline)
+    public static async Task RunAsync(bool baseline, bool shared)
     {
         using var device = NativeFrames.Device();
-        foreach (float scale in new[] { 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f }) await CheckScaleAsync(device, scale, baseline);
+        foreach (float scale in new[] { 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f })
+            await CheckScaleAsync(device, scale, baseline, shared);
     }
 
-    static async Task CheckScaleAsync(IDirect3DDevice device, float scale, bool baseline)
+    static async Task CheckScaleAsync(IDirect3DDevice device, float scale, bool baseline, bool shared)
     {
-        await using var renderer = new CompositionRenderer(baseline);
+        await using var renderer = new CompositionRenderer(baseline, shared);
         using var surface = renderer.Offscreen(scale);
         async Task<byte[]> At(Scene scene, float time)
         {
@@ -101,7 +102,7 @@ internal static class PixelChecks
             }
             Console.WriteLine(JsonSerializer.Serialize(new
             {
-                id, key, scale, baseline, comparison.Overlap, comparison.Error, lunaPixels,
+                id, key, scale, baseline, shared, comparison.Overlap, comparison.Error, lunaPixels,
                 nativeProfile = Profile(native), wpfProfile = Profile(reference)
             }));
             // Wide lab guardrails catch clipping and shifted tracks without requiring
