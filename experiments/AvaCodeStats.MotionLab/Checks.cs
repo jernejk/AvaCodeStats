@@ -84,6 +84,7 @@ internal static class Checks
         Console.WriteLine("PASS isolated desktop guard rejected the ordinary dispatcher");
         CheckCoverage();
         CheckTrialConditions();
+        OverlayChecks.Run();
         OrbitChecks.Run();
         var window = new Window { Width = Scene.Width, Height = Scene.Height, ShowInTaskbar = false };
         try

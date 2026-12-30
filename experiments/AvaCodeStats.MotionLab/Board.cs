@@ -11,18 +11,18 @@ internal sealed class Board : FrameworkElement
     readonly DrawingGroup paper = new();
     public DrawingGroup Art { get; } = new();
 
-    public Board(Scene scene, bool showLabels = true)
+    public Board(Scene scene, bool showLabels = true, bool transparent = false)
     {
         Width = Scene.Width;
         Height = Scene.Height;
-        using (var dc = paper.Open()) DrawPaper(dc, scene, showLabels);
+        using (var dc = paper.Open()) DrawPaper(dc, scene, showLabels, transparent);
         paper.Freeze();
     }
 
     public static Color ColorOf(uint c) => Color.FromArgb((byte)(c >> 24), (byte)(c >> 16), (byte)(c >> 8), (byte)c);
     static SolidColorBrush Fill(uint c) => new(ColorOf(c));
 
-    static void DrawPaper(DrawingContext dc, Scene scene, bool showLabels)
+    static void DrawPaper(DrawingContext dc, Scene scene, bool showLabels, bool transparent)
     {
         const uint ice = 0xfff1f5ff, smoke = 0xffa2b4ce, rule = 0xff293958;
         void Text(string words, double x, double y, double size, uint color, bool bold = false, bool center = false)
@@ -38,8 +38,9 @@ internal sealed class Board : FrameworkElement
         void Line(double x1, double y1, double x2, double y2, uint c, double w = 1) =>
             dc.DrawLine(new Pen(Fill(c), w), new(x1, y1), new(x2, y2));
 
-        dc.DrawRectangle(new LinearGradientBrush(ColorOf(0xff172644), ColorOf(0xff090f21), 70),
-            null, new Rect(0, 0, Scene.Width, Scene.Height));
+        if (!transparent)
+            dc.DrawRectangle(new LinearGradientBrush(ColorOf(0xff172644), ColorOf(0xff090f21), 70),
+                null, new Rect(0, 0, Scene.Width, Scene.Height));
         if (scene.Id == "refresh")
         {
             Panel(new(147, 84, 606, 339), 24);
