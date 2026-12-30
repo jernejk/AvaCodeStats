@@ -1,0 +1,51 @@
+<UserControl x:Class="AvaCodeStats.Views.WorkPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Border Style="{StaticResource Card}" Margin="0,16,0,0">
+        <StackPanel>
+            <DockPanel>
+                <TextBlock x:Name="Range" DockPanel.Dock="Right" Style="{StaticResource Caption}" VerticalAlignment="Center" />
+                <TextBlock x:Name="Title" Style="{StaticResource BodyStrong}" Text="Who does the work" />
+            </DockPanel>
+            <TextBlock x:Name="Loading" Style="{StaticResource Caption}" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite" />
+            <StackPanel x:Name="Data">
+                <ItemsControl x:Name="Work" Focusable="False" Margin="0,8,0,4">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Grid Margin="0,3">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="160" /><ColumnDefinition /><ColumnDefinition Width="220" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{Binding Name}" Style="{StaticResource Body}" />
+                                <Grid Grid.Column="1" VerticalAlignment="Center" Height="7">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="{Binding Length}" /><ColumnDefinition Width="{Binding Rest}" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.ColumnSpan="2" Background="{DynamicResource TrackBrush}" CornerRadius="3" />
+                                    <Border Background="{Binding Ink}" CornerRadius="3" />
+                                </Grid>
+                                <TextBlock Grid.Column="2" Text="{Binding Value}" Style="{StaticResource Caption}" HorizontalAlignment="Right" />
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <DockPanel Margin="0,6,0,4">
+                    <Button x:Name="OpenCost" Content="See Cost  →" DockPanel.Dock="Right" Click="OnCost" AutomationProperties.Name="See subscription leverage in Cost" />
+                    <TextBlock x:Name="Combined" Style="{StaticResource BodyStrong}" FontSize="17" VerticalAlignment="Center" TextWrapping="Wrap" />
+                </DockPanel>
+                <ItemsControl x:Name="Plans" Focusable="False">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <DockPanel Margin="0,3">
+                                <TextBlock DockPanel.Dock="Right" Text="{Binding Factor}" Style="{StaticResource BodyStrong}" MinWidth="80" TextAlignment="Right" />
+                                <TextBlock DockPanel.Dock="Right" Text="{Binding Detail}" Style="{StaticResource Caption}" VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding Name}" Style="{StaticResource Body}" TextTrimming="CharacterEllipsis" />
+                            </DockPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock x:Name="Caveat" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0" />
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</UserControl>

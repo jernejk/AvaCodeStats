@@ -26,12 +26,16 @@ public partial class MainWindow : Window
     private IPage? _current;
     internal IPage? CurrentPage => _current;
     private bool _syncing;
-    private bool _refreshing;
+    private bool _openingQuota;
 
     internal MainWindow(AppHost host)
     {
         _host = host;
         InitializeComponent();
+        NavBurn.Click += (_, _) =>
+        {
+            if (_current is BurnPage { IsFiltered: true }) Navigate("burn");
+        };
         FitToScreen(SystemParameters.WorkArea);
         SizeChanged += (_, _) => FitRail();
         SourceInitialized += (_, _) => ThemeService.ApplyTitleBar(this);
@@ -79,9 +83,10 @@ public partial class MainWindow : Window
         AppName.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    /// <summary>The pages in the order of the navigation rail, which is also their number on the keyboard.</summary>
+    /// <summary>Keep the original shortcuts, including Ctrl+6 for Settings.</summary>
     private (string Page, RadioButton Button)[] Rail =>
-        [("limits", NavLimits), ("burn", NavBurn), ("pace", NavPace), ("cost", NavCost), ("tokens", NavTokens), ("settings", NavSettings)];
+        [("limits", NavLimits), ("burn", NavBurn), ("pace", NavPace), ("cost", NavCost), ("tokens", NavTokens),
+            ("settings", NavSettings), ("resets", NavResets), ("news", NavNews)];
 
     internal void Navigate(string page)
     {
@@ -93,8 +98,10 @@ public partial class MainWindow : Window
     internal void ShowBurn(SubscriptionKey key, bool fromLimits = false)
     {
         var burn = (BurnPage)Page("burn");
-        burn.Select(key, fromLimits ? () => BackToLimits(key) : null);
-        Navigate("burn");
+        burn.Select(key, fromLimits ? () => BackToLimits(key) : _current is ResetsPage ? () => Navigate("resets") : null);
+        _openingQuota = true;
+        try { Navigate("burn"); }
+        finally { _openingQuota = false; }
         UpdateLayout(); // puts the page in the window: only there can its controls have the keyboard
         burn.Back.Focus();
     }
@@ -106,12 +113,23 @@ public partial class MainWindow : Window
         Host.FocusRow(key.ToString());
     }
 
+    internal async void ShowCost()
+    {
+        var cost = (AnalyticsPage)Page("cost");
+        cost.Range30.IsChecked = true;
+        Navigate("cost");
+        await cost.Ready;
+        if (cost != CurrentPage) return;
+        UpdateLayout();
+        cost.Leverage.BringIntoView();
+    }
+
     private void OnNav(object sender, RoutedEventArgs e) => Show(Rail.First(r => r.Button == sender).Page);
 
     private void OnCanGoBack(object sender, CanExecuteRoutedEventArgs e) => e.CanExecute = _current is BurnPage { CanGoBack: true };
     private void OnGoBack(object sender, ExecutedRoutedEventArgs e) => (_current as BurnPage)?.GoBack();
 
-    /// <summary>Ctrl+1 to Ctrl+6 open the pages.</summary>
+    /// <summary>Ctrl+1 to Ctrl+8 open the pages.</summary>
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
@@ -134,6 +152,8 @@ public partial class MainWindow : Window
             "cost" => new AnalyticsPage(_host, AnalyticsPage.CostMode),
             "tokens" => new AnalyticsPage(_host, AnalyticsPage.TokensMode),
             "settings" => new SettingsPage(_host),
+            "resets" => new ResetsPage(_host, this),
+            "news" => new NewsPage(_host, this),
             _ => new LimitsPage(_host, this),
         };
     }
@@ -141,6 +161,7 @@ public partial class MainWindow : Window
     private void Show(string name)
     {
         var page = _current = Page(name);
+        if (name == "burn" && !_openingQuota) ((BurnPage)page).ShowAll();
         Host.Content = page;
         PageTitle.Text = page.Title;
         ProfileSwitch.Visibility = page.UsesProfile ? Visibility.Visible : Visibility.Hidden;
@@ -158,8 +179,7 @@ public partial class MainWindow : Window
 
     private void OnThemeChanged()
     {
-        // The pages out of view too, or they would open in the old colours for a moment.
-        foreach (var p in _pages.Values) if (p != _current) p.Refresh();
+        // Hidden pages pick up the palette on navigation without starting background queries.
         OnChanged();
     }
 
@@ -180,26 +200,23 @@ public partial class MainWindow : Window
     {
         if (_syncing || sender is not RadioButton { Tag: string profile } || _host.Settings.ActiveProfile == profile) return;
         _host.Settings.ActiveProfile = profile;
+        if (_current is BurnPage burn) burn.ShowAll();
         _host.SaveSettings();
     }
 
     private async void OnRefresh(object sender, RoutedEventArgs e)
     {
-        _refreshing = true;
-        UpdateStatus();
-        try { await _host.RefreshAsync(); }
-        finally
-        {
-            _refreshing = false;
-            UpdateStatus();
-        }
+        if (_current is NewsPage news) { news.CheckSources(); return; }
+        if (!_host.Collector.IsCollecting) await _host.RefreshAsync();
     }
 
-    private void UpdateStatus()
+    internal void UpdateStatus()
     {
         var errors = _host.Errors(_current?.UsesProfile == true ? _host.Settings.ActiveProfile : Profiles.Unified);
-        RefreshButton.Opacity = _refreshing ? 0.4 : 1; // dimmed, not disabled: that would take the keyboard from it
-        var updated = !_refreshing && _host.Collector.LastCollectedUtc is { } t ? $"Updated {t.ToLocalTime():HH:mm}" : "Refreshing…";
+        var loading = _host.Collector.IsCollecting;
+        RefreshButton.Opacity = loading ? 0.4 : 1; // dimming keeps the keyboard on the button
+        var updated = !loading && _host.Collector.LastCollectedUtc is { } t ? $"Updated {t.ToLocalTime():HH:mm}" : "Refreshing…";
+        ProgressStrip.Width = loading || _host.Collector.LastCollectedUtc == null ? 96 : 0;
         Status.Text = errors.Count > 0 ? $"{updated}  ·  {string.Join("  ·  ", errors)}" : updated;
         Status.ToolTip = errors.Count > 0 ? string.Join('\n', errors) : null; // in full: the line may be cut short
         Status.Foreground = errors.Count > 0

@@ -1,7 +1,8 @@
 <UserControl x:Class="AvaCodeStats.Views.AnalyticsPage"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:c="clr-namespace:AvaCodeStats.Controls">
+             xmlns:c="clr-namespace:AvaCodeStats.Controls"
+             xmlns:v="clr-namespace:AvaCodeStats.Views">
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <StackPanel x:Name="Parts" Margin="36,4,36,32" MaxWidth="1120">
             <TextBlock x:Name="Empty" Style="{StaticResource Body}" Margin="0,24,0,0" TextWrapping="Wrap" Visibility="Collapsed"
@@ -19,6 +20,8 @@
                 </Border>
             </Grid>
 
+            <TextBlock x:Name="LoadStatus" Style="{StaticResource Caption}" Margin="0,0,0,8" AutomationProperties.LiveSetting="Polite" />
+            <StackPanel x:Name="Results">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="320" />
@@ -26,7 +29,7 @@
                 </Grid.ColumnDefinitions>
                 <StackPanel Margin="0,0,24,0">
                     <TextBlock x:Name="Total" Style="{StaticResource HeroNumber}" FontSize="44" />
-                    <TextBlock x:Name="Sub" Style="{StaticResource Caption}" FontSize="13" Margin="0,2,0,0" />
+                    <TextBlock x:Name="Sub" Style="{StaticResource Caption}" FontSize="13" Margin="0,2,0,0" TextWrapping="Wrap" />
                     <Grid x:Name="UnpricedNote" Margin="0,10,0,0">
                         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition /></Grid.ColumnDefinitions>
                         <TextBlock Text="&#xE946;" Style="{StaticResource Glyph}" FontSize="13" VerticalAlignment="Top" Margin="0,2,8,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
@@ -65,7 +68,40 @@
                 </Border>
             </Grid>
 
-            <Border Style="{StaticResource Card}" Margin="0,20,0,0">
+            <Border Style="{StaticResource Card}" Margin="0,16,0,0">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="114" /><ColumnDefinition Width="1.2*" /><ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid Width="98" Height="98" HorizontalAlignment="Left">
+                        <c:CompositionRing x:Name="Mix" />
+                        <StackPanel VerticalAlignment="Center" IsHitTestVisible="False">
+                            <TextBlock x:Name="CenterValue" Style="{StaticResource BodyStrong}" FontSize="17" HorizontalAlignment="Center" />
+                            <TextBlock x:Name="CenterLabel" Style="{StaticResource Caption}" HorizontalAlignment="Center" />
+                        </StackPanel>
+                    </Grid>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,24,0">
+                        <TextBlock x:Name="MixTitle" Style="{StaticResource BodyStrong}" Margin="0,0,0,4" />
+                        <ItemsControl x:Name="MixParts" Focusable="False">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <DockPanel Margin="0,2">
+                                        <Ellipse Fill="{Binding Swatch}" Width="9" Height="9" Margin="0,0,8,0" />
+                                        <TextBlock Text="{Binding Value}" DockPanel.Dock="Right" Style="{StaticResource BodyStrong}" />
+                                        <TextBlock Text="{Binding Label}" Style="{StaticResource Body}" />
+                                    </DockPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                        <TextBlock x:Name="Baseline" Style="{StaticResource BodyStrong}" TextWrapping="Wrap" />
+                        <TextBlock x:Name="MixNote" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+            <v:WorkPanel x:Name="Leverage" />
+            <Border Style="{StaticResource Card}" Margin="0,16,0,0">
                 <StackPanel>
                     <TextBlock Text="Totals" Style="{StaticResource BodyStrong}" Margin="0,0,0,12" />
                     <ItemsControl x:Name="Totals" Focusable="False">
@@ -192,6 +228,7 @@
                     </ItemsControl>
                 </StackPanel>
             </Border>
+            </StackPanel>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

@@ -2,6 +2,7 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:c="clr-namespace:AvaCodeStats.Controls"
+             xmlns:v="clr-namespace:AvaCodeStats.Views"
 >
     <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <StackPanel Margin="36,4,36,32" MaxWidth="1120">
@@ -59,6 +60,12 @@
             </Grid>
 
             <TextBlock x:Name="Empty" Style="{StaticResource Body}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Visibility="Collapsed" />
+            <ItemsControl x:Name="Forecasts" Focusable="False">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate><v:ResetPanel /></DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <TextBlock x:Name="HistoryStatus" Style="{StaticResource Caption}" Margin="0,0,0,8" AutomationProperties.LiveSetting="Polite" />
 
             <!-- Several quotas at once (all, or one subscription), in shares of each quota. -->
             <StackPanel x:Name="Overview" Visibility="Collapsed">
@@ -235,7 +242,7 @@
                                 <TextBlock x:Name="HeadlineGlyph" Style="{StaticResource Glyph}" FontSize="18" />
                                 <TextBlock x:Name="Headline" Style="{StaticResource Subtitle}" Margin="8,0,0,0" />
                             </StackPanel>
-                            <TextBlock x:Name="Period" Style="{StaticResource Caption}" Margin="0,4,0,16" />
+                            <TextBlock x:Name="Period" Style="{StaticResource Caption}" Margin="0,4,0,16" TextWrapping="Wrap" />
                             <ItemsControl x:Name="Kpis" Focusable="False">
                                 <ItemsControl.ItemsPanel>
                                     <ItemsPanelTemplate>

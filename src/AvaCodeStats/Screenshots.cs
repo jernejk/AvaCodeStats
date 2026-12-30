@@ -29,7 +29,8 @@ internal static class Screenshots
 
     /// <summary>Page and the dashboard height (DIPs) that shows it without cutting a card in half; a shorter page gets less.</summary>
     private static readonly (string Page, double Height)[] Pages =
-        [("limits", 1274), ("burn", 1500), ("pace", 1500), ("cost", 1180), ("tokens", 1180), ("settings", 1170)];
+        [("limits", 1330), ("burn", 1500), ("pace", 1500), ("cost", 1180), ("tokens", 1180),
+            ("resets", 1500), ("news", 980), ("settings", 1270)];
 
     public static async Task RunAsync(AppHost host, string folder)
     {
@@ -49,6 +50,8 @@ internal static class Screenshots
                 main.Width = Width;
                 main.Height = height;
                 main.Navigate(page);
+                if (main.CurrentPage is ResetsPage resets) await resets.Ready;
+                if (main.CurrentPage is NewsPage news) await news.Ready;
                 await ShrinkToPageAsync(main);
                 await RenderAsync(main, Path.Combine(folder, $"{page}.png"));
             }
